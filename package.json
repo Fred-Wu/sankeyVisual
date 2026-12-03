@@ -10,9 +10,12 @@
     "eslint": "npx eslint . --ext .js,.jsx,.ts,.tsx",
     "lint": "npm run eslint",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.cjs",
+    "test": "npm run test:unit && npm run test:browser",
+    "test:unit": "node --experimental-strip-types --test tests/*.test.cjs",
+    "test:browser": "playwright test",
+    "test:package": "npm run package && node tests/package-smoke.cjs",
     "audit": "npm audit --audit-level=moderate",
-    "check": "npm run lint && npm run typecheck && npm test && npm run audit && npm run package"
+    "check": "npm run lint && npm run typecheck && npm test && npm run audit && npm run test:package"
   },
   "dependencies": {
     "@types/d3": "7.4.3",
@@ -24,9 +27,11 @@
     "powerbi-visuals-utils-formattingutils": "6.1.2"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@typescript-eslint/eslint-plugin": "8.74.0",
     "eslint": "10.16.0",
     "eslint-plugin-powerbi-visuals": "1.1.1",
+    "monocart-coverage-reports": "3.3.1",
     "powerbi-visuals-tools": "7.2.1",
     "typescript": "5.9.3"
   },

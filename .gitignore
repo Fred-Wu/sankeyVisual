@@ -2,6 +2,8 @@ node_modules/
 .tmp/
 dist/
 coverage/
+playwright-report/
+test-results/
 .vscode/
 webpack.statistics*.html
 npm-debug.log*

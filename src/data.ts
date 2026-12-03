@@ -329,7 +329,7 @@ function addLayeredPairRow(
         const source = pairValues[index]?.trim() || "";
         const target = pairValues[index + 1]?.trim() || "";
 
-        if (!source || !target || source === target) {
+        if (!source || !target) {
             continue;
         }
 

@@ -1,0 +1,63 @@
+const styles = {
+    defaultNodeColor: '#123456', defaultNodeOpacity: 90, useThemePalette: true,
+    defaultLinkColor: '#654321', defaultLinkOpacity: 45, inheritLinkColor: true,
+    nodeStyles: {}, linkStyles: {}, isHighContrast: false,
+    highContrastForeground: '#ffffff', highContrastBackground: '#000000',
+};
+
+function createHost(options = {}) {
+    const records = { selections: [], persisted: [], tooltips: [], menus: [], events: [] };
+    const host = {
+        locale: options.locale || 'en-AU',
+        hostCapabilities: { allowInteractions: options.allowInteractions !== false },
+        colorPalette: {
+            isHighContrast: Boolean(options.highContrast),
+            foreground: { value: '#ffffff' }, background: { value: '#000000' },
+            getColor: () => ({ value: '#4e79a7' }),
+        },
+        eventService: Object.fromEntries(['renderingStarted', 'renderingFinished', 'renderingFailed']
+            .map(name => [name, (_options, error) => records.events.push({ name, error })])),
+        createSelectionIdBuilder() {
+            const keys = [];
+            const builder = {
+                withCategory(column, index) { keys.push([column.source.displayName, column.values[index]]); return builder; },
+                withTable(_table, index) { keys.push(['row', index]); return builder; },
+                createSelectionId() { return { getKey: () => JSON.stringify(keys) }; },
+            };
+            return builder;
+        },
+        createSelectionManager: () => ({
+            select: async (ids, multi) => records.selections.push({ keys: ids.map(id => id.getKey()), multi }),
+            clear: async () => records.selections.push({ clear: true }),
+            showContextMenu: async (id, position) => records.menus.push({ key: id.getKey?.(), position }),
+        }),
+        tooltipService: {
+            enabled: () => options.tooltips !== false,
+            show: value => records.tooltips.push({ type: 'show', ...value }),
+            move: value => records.tooltips.push({ type: 'move', ...value }),
+            hide: value => records.tooltips.push({ type: 'hide', ...value }),
+        },
+        persistProperties: value => records.persisted.push(value),
+    };
+    return { host, records };
+}
+
+function dataView(rows, options = {}) {
+    const stageCount = options.stages ?? (rows[0]?.length - 1 || 3);
+    const categories = Array.from({ length: stageCount }, (_, i) => ({
+        displayName: `Stage ${i + 1}`, queryName: `stage${i}`, roles: { pairs: true }, type: { text: true },
+    }));
+    const measure = { displayName: 'Amount', queryName: 'amount', roles: { values: true }, type: { numeric: true }, format: options.format };
+    const view = { metadata: { columns: [...categories, measure], objects: options.objects || {} } };
+    if (options.mode === 'table') {
+        view.table = { columns: view.metadata.columns, rows };
+    } else {
+        view.categorical = {
+            categories: categories.map((source, i) => ({ source, values: rows.map(row => row[i]) })),
+            values: [{ source: measure, values: rows.map(row => row[stageCount]) }],
+        };
+    }
+    return view;
+}
+
+module.exports = { styles, createHost, dataView };

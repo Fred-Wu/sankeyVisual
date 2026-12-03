@@ -12,7 +12,7 @@ export type CustomNodePaletteMode = keyof typeof nodePaletteColors;
 export type NodePaletteMode = typeof defaultNodePaletteMode | CustomNodePaletteMode;
 
 export function isNodePaletteMode(value: string | undefined): value is NodePaletteMode {
-    return value === defaultNodePaletteMode || value in nodePaletteColors;
+    return value === defaultNodePaletteMode || Object.hasOwn(nodePaletteColors, value);
 }
 
 export function getNodePaletteColors(mode: NodePaletteMode): string[] | undefined {

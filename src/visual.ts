@@ -469,7 +469,7 @@ export class Visual implements IVisual {
             cultureSelector: this.host.locale,
         });
         this.percentageValueFormatter = valueFormatter.create({
-            format: "0%",
+            format: decimalPlaces === 0 ? "0%" : `0.${"0".repeat(decimalPlaces)}%`,
             precision: decimalPlaces,
             cultureSelector: this.host.locale,
         });
