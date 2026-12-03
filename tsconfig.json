@@ -1,6 +1,9 @@
 {
     "compilerOptions": {
         "allowJs": false,
+        "strict": false,
+        "skipLibCheck": true,
+        "noUncheckedSideEffectImports": true,
         "emitDecoratorMetadata": true,
         "experimentalDecorators": true,
         "target": "es2022",
@@ -16,6 +19,7 @@
         ]
     },
     "files": [
-        "./src/visual.ts"
+        "./src/visual.ts",
+        "./src/styles.d.ts"
     ]
 }
