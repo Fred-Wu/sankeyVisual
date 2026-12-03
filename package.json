@@ -17,7 +17,8 @@
     "test:browser": "playwright test",
     "test:package": "npm run package && node tests/package-smoke.cjs",
     "audit": "npm audit --audit-level=moderate",
-    "check": "npm run version:check && npm run lint && npm run typecheck && npm test && npm run audit && npm run test:package"
+    "check": "npm run version:check && npm run lint && npm run typecheck && npm test && npm run audit && npm run test:package && npm run test:reproducibility",
+    "test:reproducibility": "node tests/package-reproducibility.cjs"
   },
   "dependencies": {
     "@types/d3": "7.4.3",
@@ -35,7 +36,19 @@
     "eslint-plugin-powerbi-visuals": "1.1.1",
     "monocart-coverage-reports": "3.3.1",
     "powerbi-visuals-tools": "7.2.1",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "jszip": "3.10.2",
+    "sockjs": "0.3.24",
+    "ws": "7.5.14",
+    "playwright": "1.65.2",
+    "webpack": "5.113.0",
+    "mini-css-extract-plugin": "2.10.2",
+    "ts-loader": "9.6.2",
+    "css-loader": "7.1.5",
+    "less-loader": "12.3.3",
+    "d3-dsv": "3.0.2",
+    "acorn": "8.19.0",
+    "acorn-walk": "8.3.5"
   },
   "overrides": {
     "sockjs": {

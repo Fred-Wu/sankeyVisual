@@ -1,4 +1,5 @@
 import powerbi from "powerbi-visuals-api";
+import { safeColour, readDictionary, writeDictionary } from "./validation";
 import { valueFormatter } from "powerbi-visuals-utils-formattingutils";
 
 import DataView = powerbi.DataView;
@@ -82,6 +83,7 @@ interface PendingLink {
 }
 
 interface SankeyAccumulator {
+    contributions: number;
     nodeOrder: string[];
     nodes: Map<string, PendingNode>;
     links: Map<string, PendingLink>;
@@ -91,6 +93,10 @@ interface SankeyAccumulator {
 const supportedArrowTokens: string[] = ["->", "=>", "→"];
 const maxDetailedWarnings = 10;
 export const maxRenderedLinks = 1000;
+export const maxInputRows = 30000;
+export const maxStages = 10;
+const maxContributions = 300000;
+const maxCellLength = 4096;
 
 function addWarning(accumulator: SankeyAccumulator, warning: string): void {
     if (accumulator.warnings.length < maxDetailedWarnings) {
@@ -157,8 +163,9 @@ function parsePairCell(input: string): Array<{ source: string; target: string }>
     return pairs;
 }
 
-function buildNodeId(label: string, layerIndex: number): string {
-    return `${label} (L${layerIndex + 1})`;
+export function buildNodeId(value: powerbi.PrimitiveValue, layerIndex: number, field: string): string {
+    return JSON.stringify([layerIndex, field, value instanceof Date ? "date" : typeof value,
+        value instanceof Date ? value.toISOString() : value]);
 }
 
 function addNodeIfMissing(
@@ -181,6 +188,7 @@ function addNodeIfMissing(
 
 function createAccumulator(): SankeyAccumulator {
     return {
+        contributions: 0,
         nodeOrder: [],
         nodes: new Map<string, PendingNode>(),
         links: new Map<string, PendingLink>(),
@@ -251,6 +259,22 @@ function addLink(
         return;
     }
 
+    if (++accumulator.contributions > maxContributions) {
+        if (accumulator.contributions === maxContributions + 1) addWarning(accumulator, "Input processing limit reached; some flows were omitted.");
+        return;
+    }
+    const linkKey = JSON.stringify([sourceId, targetId]);
+    const currentLink = accumulator.links.get(linkKey);
+    if (!currentLink && accumulator.links.size >= 10000) {
+        addWarning(accumulator, "The 10,000-flow processing limit was reached; totals are incomplete. Filter the report.");
+        return;
+    }
+    if (![(accumulator.nodes.get(sourceId)?.outgoingValue ?? 0) + value,
+        (accumulator.nodes.get(targetId)?.incomingValue ?? 0) + value,
+        (currentLink?.value ?? 0) + value].every(Number.isFinite)) {
+        addWarning(accumulator, "A flow exceeded the supported numeric range and was skipped; totals are incomplete.");
+        return;
+    }
     addNodeIfMissing(accumulator, sourceId, sourceLabel, sourceLayerIndex);
     addNodeIfMissing(accumulator, targetId, targetLabel, targetLayerIndex);
 
@@ -263,8 +287,6 @@ function addLink(
     addSelectionId(sourceNode.selectionIds, selectionId);
     addSelectionId(targetNode.selectionIds, selectionId);
 
-    const linkKey = `${sourceId}|||${targetId}`;
-    const currentLink = accumulator.links.get(linkKey);
     if (currentLink) {
         currentLink.value += value;
         addSelectionId(currentLink.selectionIds, selectionId);
@@ -287,10 +309,15 @@ function addLink(
 function addInlinePairRow(
     accumulator: SankeyAccumulator,
     pairText: string,
+    field: string,
     value: number,
     rowIndex: number,
     selectionId?: ISelectionId,
 ): void {
+    if (pairText.length > maxCellLength) {
+        addWarning(accumulator, `Row ${rowIndex + 1} exceeds the category text limit and was skipped.`);
+        return;
+    }
     const trimmedText = pairText.trim();
     if (!trimmedText) {
         addWarning(accumulator, `Row ${rowIndex + 1} has an empty Source->Target Pair(s) value and was skipped.`);
@@ -303,12 +330,16 @@ function addInlinePairRow(
         return;
     }
 
+    if (parsedPairs.length > 100) {
+        addWarning(accumulator, `Row ${rowIndex + 1} exceeds the inline connection limit and was skipped.`);
+        return;
+    }
     parsedPairs.forEach(({ source, target }) => addLink(
         accumulator,
-        buildNodeId(source, 0),
+        buildNodeId(source, 0, field),
         source,
         0,
-        buildNodeId(target, 1),
+        buildNodeId(target, 1, field),
         target,
         1,
         value,
@@ -319,10 +350,16 @@ function addInlinePairRow(
 function addLayeredPairRow(
     accumulator: SankeyAccumulator,
     pairValues: string[],
+    rawValues: powerbi.PrimitiveValue[],
+    fields: string[],
     value: number,
     rowIndex: number,
     selectionId?: ISelectionId,
 ): void {
+    if (pairValues.some(value => value.length > maxCellLength) || rawValues.some(value => String(value).length > maxCellLength)) {
+        addWarning(accumulator, `Row ${rowIndex + 1} exceeds the category text limit and was skipped.`);
+        return;
+    }
     let addedEdge = false;
 
     for (let index = 0; index < pairValues.length - 1; index++) {
@@ -335,10 +372,10 @@ function addLayeredPairRow(
 
         addLink(
             accumulator,
-            buildNodeId(source, index),
+            buildNodeId(rawValues[index], index, fields[index]),
             source,
             index,
-            buildNodeId(target, index + 1),
+            buildNodeId(rawValues[index + 1], index + 1, fields[index + 1]),
             target,
             index + 1,
             value,
@@ -422,13 +459,13 @@ export function parseStyleMap(jsonValue: string | undefined): StyleMap {
     }
 
     try {
-        const parsed = JSON.parse(jsonValue) as Record<string, Partial<PersistedStyle>>;
-        const styleMap: StyleMap = {};
+        const parsed = readDictionary(jsonValue) as Record<string, Partial<PersistedStyle>>;
+        const styleMap: StyleMap = Object.create(null);
 
         Object.keys(parsed || {}).forEach((key: string) => {
             const style = parsed[key];
             const color = typeof style?.color === "string" && style.color.trim().length > 0
-                ? style.color.trim()
+                ? safeColour(style.color, "")
                 : undefined;
             const opacity = typeof style?.opacity === "number" && Number.isFinite(style.opacity)
                 ? Math.max(0, Math.min(100, style.opacity))
@@ -447,7 +484,7 @@ export function parseStyleMap(jsonValue: string | undefined): StyleMap {
 
 export function serializeStyleMap(styleMap: StyleMap): string {
     const sortedKeys = Object.keys(styleMap).sort((left: string, right: string) => left.localeCompare(right));
-    const normalized: StyleMap = {};
+    const normalized: StyleMap = Object.create(null);
 
     sortedKeys.forEach((key: string) => {
         normalized[key] = {
@@ -456,7 +493,7 @@ export function serializeStyleMap(styleMap: StyleMap): string {
         };
     });
 
-    return JSON.stringify(normalized);
+    return writeDictionary(normalized);
 }
 
 function limitAccumulatorForRendering(accumulator: SankeyAccumulator): SankeyAccumulator {
@@ -540,7 +577,7 @@ function finalizeSankeyData(accumulator: SankeyAccumulator, palette: IColorPalet
             selectionIds: new Map<string, ISelectionId>(),
         };
         const paletteColor = paletteColors.get(nodeId) || styles.defaultNodeColor;
-        const color = getNodeBaseColor(nodeId, paletteColor, styles);
+        const color = safeColour(getNodeBaseColor(nodeId, paletteColor, styles));
         const selectionIds = getSelectionArray(nodeInfo.selectionIds);
         nodeColors.set(nodeId, color);
 
@@ -553,7 +590,7 @@ function finalizeSankeyData(accumulator: SankeyAccumulator, palette: IColorPalet
             incomingValue: nodeInfo.incomingValue,
             outgoingValue: nodeInfo.outgoingValue,
             selectionIds,
-            contextMenuSelectionId: selectionIds[0],
+            contextMenuSelectionId: selectionIds.length === 1 ? selectionIds[0] : undefined,
         };
     });
 
@@ -569,10 +606,10 @@ function finalizeSankeyData(accumulator: SankeyAccumulator, palette: IColorPalet
             source: link.source,
             target: link.target,
             value: link.value,
-            color: getLinkColor(link, nodeColors, styles),
+            color: safeColour(getLinkColor(link, nodeColors, styles)),
             opacity: getLinkOpacity(link.key, styles),
             selectionIds,
-            contextMenuSelectionId: selectionIds[0],
+            contextMenuSelectionId: selectionIds.length === 1 ? selectionIds[0] : undefined,
         };
     });
 
@@ -615,7 +652,9 @@ function buildSankeyDataFromTable(
     const pairFormatters = pairIndexes.map((index: number) =>
         createCategoryValueFormatter(table.columns[index], cultureSelector));
 
-    table.rows?.forEach((row: powerbi.DataViewTableRow, rowIndex: number) => {
+    if (pairIndexes.length > maxStages) return { nodes: [], links: [], warnings: ["Use at most 10 category fields."] };
+    if ((table.rows?.length ?? 0) >= maxInputRows) addWarning(accumulator, "The 30,000-row limit was reached; totals may be incomplete. Filter the report to verify completeness.");
+    table.rows?.slice(0, maxInputRows).forEach((row: powerbi.DataViewTableRow, rowIndex: number) => {
         const rawValue = Number(row[valueIndex]);
         if (!Number.isFinite(rawValue) || rawValue <= 0) {
             addWarning(accumulator, `Row ${rowIndex + 1} has a non-positive Values entry and was skipped.`);
@@ -625,7 +664,7 @@ function buildSankeyDataFromTable(
         const selectionId = buildTableRowSelectionId(selectionIdBuilderFactory, table, rowIndex);
 
         if (pairIndexes.length === 1) {
-            addInlinePairRow(accumulator, pairFormatters[0](row[pairIndexes[0]]), rawValue, rowIndex, selectionId);
+            addInlinePairRow(accumulator, pairFormatters[0](row[pairIndexes[0]]), table.columns[pairIndexes[0]].queryName ?? "inline", rawValue, rowIndex, selectionId);
             return;
         }
 
@@ -633,6 +672,8 @@ function buildSankeyDataFromTable(
             accumulator,
             pairIndexes.map((index: number, formatterIndex: number) =>
                 pairFormatters[formatterIndex](row[index])),
+            pairIndexes.map(index => row[index]),
+            pairIndexes.map(index => table.columns[index].queryName ?? `column:${index}`),
             rawValue,
             rowIndex,
             selectionId,
@@ -664,7 +705,9 @@ function buildSankeyDataFromCategorical(
     const categoryFormatters = categoryColumns.map((column: DataViewCategoryColumn) =>
         createCategoryValueFormatter(column.source, cultureSelector));
 
-    for (let rowIndex = 0; rowIndex < rowCount; rowIndex++) {
+    if (categoryColumns.length > maxStages) return { nodes: [], links: [], warnings: ["Use at most 10 category fields."] };
+    if (rowCount >= maxInputRows) addWarning(accumulator, "The 30,000-row limit was reached; totals may be incomplete. Filter the report to verify completeness.");
+    for (let rowIndex = 0; rowIndex < Math.min(rowCount, maxInputRows); rowIndex++) {
         const rawValue = Number(valueColumn.values?.[rowIndex]);
         if (!Number.isFinite(rawValue) || rawValue <= 0) {
             addWarning(accumulator, `Row ${rowIndex + 1} has a non-positive Values entry and was skipped.`);
@@ -677,6 +720,7 @@ function buildSankeyDataFromCategorical(
             addInlinePairRow(
                 accumulator,
                 categoryFormatters[0](categoryColumns[0].values[rowIndex]),
+                categoryColumns[0].source.queryName ?? "inline",
                 rawValue,
                 rowIndex,
                 selectionId,
@@ -688,6 +732,8 @@ function buildSankeyDataFromCategorical(
             accumulator,
             categoryColumns.map((column: DataViewCategoryColumn, formatterIndex: number) =>
                 categoryFormatters[formatterIndex](column.values[rowIndex])),
+            categoryColumns.map(column => column.values[rowIndex]),
+            categoryColumns.map((column, index) => column.source.queryName ?? `column:${index}`),
             rawValue,
             rowIndex,
             selectionId,
@@ -704,6 +750,13 @@ export function buildSankeyData(
     selectionIdBuilderFactory?: SelectionIdBuilderFactory,
     cultureSelector?: string,
 ): SankeyVisualData {
+    const columns = dataView?.metadata?.columns ?? [];
+    if (columns.filter(column => column.roles?.values).length > 1) {
+        return { nodes: [], links: [], warnings: ["Use a single Values measure."] };
+    }
+    if (columns.some(column => (column.queryName?.length ?? 0) > maxCellLength)) {
+        return { nodes: [], links: [], warnings: ["A field identifier exceeds the supported length."] };
+    }
     const categoricalData = buildSankeyDataFromCategorical(
         dataView,
         palette,
@@ -712,6 +765,7 @@ export function buildSankeyData(
         cultureSelector,
     );
     if (categoricalData) {
+        if (dataView?.metadata?.segment) categoricalData.warnings.unshift("Power BI supplied partial data; totals are incomplete. Filter the report to show fewer rows.");
         return categoricalData;
     }
 
@@ -723,6 +777,7 @@ export function buildSankeyData(
         cultureSelector,
     );
     if (tableData) {
+        if (dataView?.metadata?.segment) tableData.warnings.unshift("Power BI supplied partial data; totals are incomplete. Filter the report to show fewer rows.");
         return tableData;
     }
 
@@ -740,7 +795,8 @@ export function buildSankeyData(
     const accumulator = createAccumulator();
     const categoryFormatter = createCategoryValueFormatter(categoryColumn.source, cultureSelector);
 
-    categoryColumn.values.forEach((rawPair: powerbi.PrimitiveValue, index: number) => {
+    if (categoryColumn.values.length >= maxInputRows) addWarning(accumulator, "The 30,000-row limit was reached; totals may be incomplete.");
+    categoryColumn.values.slice(0, maxInputRows).forEach((rawPair: powerbi.PrimitiveValue, index: number) => {
         const rawValue = Number(valueColumn.values?.[index]);
 
         if (!Number.isFinite(rawValue) || rawValue <= 0) {
@@ -751,6 +807,7 @@ export function buildSankeyData(
         addInlinePairRow(
             accumulator,
             categoryFormatter(rawPair),
+            categoryColumn.source.queryName ?? "inline",
             rawValue,
             index,
             buildCategoricalRowSelectionId(selectionIdBuilderFactory, [categoryColumn], index),

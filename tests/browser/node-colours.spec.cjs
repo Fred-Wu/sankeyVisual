@@ -92,6 +92,7 @@ test('saved overrides survive reopening and delayed edits from an old palette ar
     const objects = await page.evaluate(() => window.app.objects);
     await mount(page, { objects });
     expect((await colours(page)).nodes[0]).toBe('#abcdef');
+    await select(page, 0);
     const oldDescriptor = await page.evaluate(() => window.app.visual.getFormattingModel().cards
         .find(c => c.displayName === 'Node Format').groups.flatMap(g => g.slices)
         .find(s => s.control.type === 'ColorPicker').control.properties.descriptor);
@@ -106,7 +107,7 @@ test('saved overrides survive reopening and delayed edits from an old palette ar
 test('legacy overrides migrate by stage without importing the shared colour control', async ({ page }) => {
     await mount(page, { objects: {
         defaultNodes: { useThemePalette: true, paletteMode: 'singleColor', fill: { solid: { color: '#ff0000' } } },
-        persistedState: { nodeStyleMap: JSON.stringify({ 'East (L1)': { color: '#abcdef', opacity: 35 } }) },
+        persistedState: { nodeStyleMap: JSON.stringify({ "[0,\"stage0\",\"string\",\"East\"]": { color: '#abcdef', opacity: 35 } }) },
     } });
     expect((await colours(page)).nodes.slice(0, 2)).toEqual(['#abcdef', '#4e79a7']);
     await expect(nodes(page).first()).toHaveAttribute('fill-opacity', '0.35');
@@ -122,14 +123,14 @@ test('colour reset descriptors cover saved nodes, including nodes outside the cu
     await page.evaluate(() => window.app.render({ rows: [['New', 'Target', 5]], objects: window.app.objects }));
     const descriptors = await page.evaluate(() => window.app.visual.getFormattingModel().cards
         .find(c => c.displayName === 'Node Format').revertToDefaultDescriptors);
-    expect(descriptors).toContainEqual({ objectName: 'defaultNodes', propertyName: 'fill', selector: { id: '[0,"East (L1)"]' } });
+    expect(descriptors).toContainEqual({ objectName: 'defaultNodes', propertyName: 'fill', selector: { id: "[0,\"[0,\\\"stage0\\\",\\\"string\\\",\\\"East\\\"]\"]" } });
 });
 
 test('damaged palette state and unrelated instances cannot colour nodes', async ({ page }) => {
     for (const paletteState of ['{bad', 'null', '{"mode":"unknown","revision":0}', '{"mode":"tableau","revision":-1}']) {
         await mount(page, { objects: { persistedState: { paletteState }, defaultNodes: {
             paletteMode: 'reportPalette', $instances: { unrelated: { fill: { solid: { color: '#ff0000' } } },
-                '[0,"East (L1)"]': { fill: { solid: { color: ' ' } } } },
+                "[0,\"[0,\\\"stage0\\\",\\\"string\\\",\\\"East\\\"]\"]": { fill: { solid: { color: ' ' } } } },
         } } });
         expect((await colours(page)).nodes).toEqual(Array(6).fill('#4e79a7'));
     }

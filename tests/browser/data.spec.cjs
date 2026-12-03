@@ -13,17 +13,17 @@ for (const mode of ['categorical', 'table']) {
         expect(graph.warnings).toEqual([]);
         expect(graph.nodes).toHaveLength(6);
         expect(graph.links.map(link => [link.source, link.target, link.value])).toEqual([
-            ['East (L1)', 'Online (L2)', 120], ['Online (L2)', 'A (L3)', 80],
-            ['Online (L2)', 'B (L3)', 40], ['West (L1)', 'Retail (L2)', 20], ['Retail (L2)', 'B (L3)', 20],
+            ["[0,\"stage0\",\"string\",\"East\"]", "[1,\"stage1\",\"string\",\"Online\"]", 120], ["[1,\"stage1\",\"string\",\"Online\"]", "[2,\"stage2\",\"string\",\"A\"]", 80],
+            ["[1,\"stage1\",\"string\",\"Online\"]", "[2,\"stage2\",\"string\",\"B\"]", 40], ["[0,\"stage0\",\"string\",\"West\"]", "[1,\"stage1\",\"string\",\"Retail\"]", 20], ["[1,\"stage1\",\"string\",\"Retail\"]", "[2,\"stage2\",\"string\",\"B\"]", 20],
         ]);
         expect(graph.links[0].keys).toHaveLength(2);
-        expect(graph.nodes.find(node => node.id === 'Online (L2)')).toMatchObject({ incomingValue: 120, outgoingValue: 120 });
-        expect(graph.nodes.find(node => node.id === 'B (L3)').incomingValue).toBe(60);
+        expect(graph.nodes.find(node => node.id === "[1,\"stage1\",\"string\",\"Online\"]")).toMatchObject({ incomingValue: 120, outgoingValue: 120 });
+        expect(graph.nodes.find(node => node.id === "[2,\"stage2\",\"string\",\"B\"]").incomingValue).toBe(60);
     });
 
     test(`${mode}: equal labels remain distinct nodes at successive stages`, async ({ page }) => {
         const graph = await page.evaluate(mode => window.sankeyTest.build([['Same', 'Same', 'Same', 5]], { mode }), mode);
-        expect(graph.nodes.map(node => node.id)).toEqual(['Same (L1)', 'Same (L2)', 'Same (L3)']);
+        expect(graph.nodes.map(node => node.id)).toEqual(["[0,\"stage0\",\"string\",\"Same\"]", "[1,\"stage1\",\"string\",\"Same\"]", "[2,\"stage2\",\"string\",\"Same\"]"]);
         expect(graph.links.map(link => link.value)).toEqual([5, 5]);
         expect(graph.warnings).toEqual([]);
     });
@@ -33,7 +33,7 @@ for (const mode of ['categorical', 'table']) {
             [null, 'B', 'C', 3], ['A', 'B', null, 7], ['A', '', 'C', 2],
         ], { mode }), mode);
         expect(graph.links.map(link => [link.source, link.target, link.value])).toEqual([
-            ['B (L2)', 'C (L3)', 3], ['A (L1)', 'B (L2)', 7],
+            ["[1,\"stage1\",\"string\",\"B\"]", "[2,\"stage2\",\"string\",\"C\"]", 3], ["[0,\"stage0\",\"string\",\"A\"]", "[1,\"stage1\",\"string\",\"B\"]", 7],
         ]);
         expect(graph.warnings).toHaveLength(1);
         expect(graph.warnings[0]).toContain('Row 3');
@@ -56,8 +56,8 @@ for (const mode of ['categorical', 'table']) {
             ['', 1], ['not a pair', 1], ['A -> A', 1], [' -> B', 1], ['A -> ', 1],
         ], { mode }), mode);
         expect(graph.links.map(link => [link.source, link.target, link.value])).toEqual([
-            ['A (L1)', 'B (L2)', 5], ['A (L1)', 'C (L2)', 2], ['D (L1)', 'E (L2)', 2],
-            ['F (L1)', 'G (L2)', 2], ['F (L1)', 'H (L2)', 2],
+            ["[0,\"stage0\",\"string\",\"A\"]", "[1,\"stage0\",\"string\",\"B\"]", 5], ["[0,\"stage0\",\"string\",\"A\"]", "[1,\"stage0\",\"string\",\"C\"]", 2], ["[0,\"stage0\",\"string\",\"D\"]", "[1,\"stage0\",\"string\",\"E\"]", 2],
+            ["[0,\"stage0\",\"string\",\"F\"]", "[1,\"stage0\",\"string\",\"G\"]", 2], ["[0,\"stage0\",\"string\",\"F\"]", "[1,\"stage0\",\"string\",\"H\"]", 2],
         ]);
         expect(graph.warnings).toHaveLength(5);
     });
@@ -99,7 +99,7 @@ test('table mapping uses roles even when the measure precedes categories', async
         const { host } = api.createHost();
         return api.buildSankeyData(view, host.colorPalette, api.styles);
     });
-    expect(graph.links[0]).toMatchObject({ source: 'A (L1)', target: 'B (L2)', value: 9 });
+    expect(graph.links[0]).toMatchObject({ source: "[0,\"stage0\",\"string\",\"A\"]", target: "[1,\"stage1\",\"string\",\"B\"]", value: 9 });
     expect(graph.links[0].selectionIds).toEqual([]);
 });
 
@@ -133,7 +133,7 @@ test('the 1,000-link limit retains largest flows and recalculates totals and ide
         const graph = api.build(Array.from({ length: 1005 }, (_, i) => ['Root', `Leaf ${i}`, i + 1]));
         return {
             count: graph.links.length, nodes: graph.nodes.length, values: graph.links.map(link => link.value),
-            root: graph.nodes.find(node => node.id === 'Root (L1)'), warnings: graph.warnings,
+            root: graph.nodes.find(node => node.id === "[0,\"stage0\",\"string\",\"Root\"]"), warnings: graph.warnings,
         };
     });
     expect(result.count).toBe(1000);
@@ -182,8 +182,8 @@ test('style precedence, link inheritance and high contrast are applied to the gr
     const results = await page.evaluate(() => {
         const api = window.sankeyTest;
         const rows = [['A', 'B', 1]];
-        const overrides = { nodeStyles: { 'A (L1)': { color: '#ff0000', opacity: 35 } },
-            linkStyles: { 'A (L1)|||B (L2)': { color: '#00ff00', opacity: 25 } } };
+        const overrides = { nodeStyles: { "[0,\"stage0\",\"string\",\"A\"]": { color: '#ff0000', opacity: 35 } },
+            linkStyles: { "[\"[0,\\\"stage0\\\",\\\"string\\\",\\\"A\\\"]\",\"[1,\\\"stage1\\\",\\\"string\\\",\\\"B\\\"]\"]": { color: '#00ff00', opacity: 25 } } };
         return [
             api.build(rows, { styles: overrides }),
             api.build(rows, { styles: { ...overrides, inheritLinkColor: false } }),

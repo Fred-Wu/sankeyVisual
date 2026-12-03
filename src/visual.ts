@@ -52,6 +52,7 @@ import { defaultNodePaletteMode, getNodePaletteColors, NodePaletteMode } from ".
 import { NodeColours } from "./nodeColours";
 import { VisualFormattingSettingsModel } from "./settings";
 import { alignByInputOrder } from "./layout";
+import { safeColour, finiteSetting, readDictionary, writeDictionary, maxStateEntries } from "./validation";
 
 type VisualNode = {
     id: string;
@@ -151,7 +152,9 @@ function createSvgElement<T extends keyof SVGElementTagNameMap>(tagName: T): SVG
 
 function setAttributes(element: Element, attributes: Record<string, string | number>): void {
     Object.keys(attributes).forEach((key: string) => {
-        element.setAttribute(key, String(attributes[key]));
+        const value = attributes[key];
+        element.setAttribute(key, (key === "fill" || key === "stroke") && value !== "none"
+            ? safeColour(value) : String(value));
     });
 }
 
@@ -197,7 +200,7 @@ function toRgbString(color: RgbColor): string {
 function mixWithWhite(color: string, intensity: number): string {
     const parsedColor = parseColor(color);
     if (!parsedColor) {
-        return color;
+        return safeColour(color);
     }
 
     const mixRatio = clamp(intensity, 0, 1);
@@ -234,16 +237,18 @@ export class Visual implements IVisual {
     private readonly formattingSettingsService: FormattingSettingsService;
 
     private readonly nodeColours = new NodeColours();
-    private formattingSettings: VisualFormattingSettingsModel;
+    private formattingSettings = new VisualFormattingSettingsModel();
+    private cancelGesture?: () => void;
+    private destroyed = false;
     private modelValueFormatter: valueFormatter.IValueFormatter;
     private percentageValueFormatter: valueFormatter.IValueFormatter;
     private suppressClickSelection: boolean = false;
     private hoveredLinkKey?: string;
     private focusedNodeId?: string;
     private selectedRowKeys = new Set<string>();
+    private selectionCache = new WeakMap<ISelectionId[], { keys: Set<string>; selected: boolean }>();
     private refreshSelection?: () => void;
     private pendingSelectedNodeName?: string;
-    private pendingClearSelection: boolean = false;
     private currentViewport?: IViewport;
     private currentGraphViewport?: SVGGElement;
     private zoomState: ZoomState = {
@@ -302,6 +307,8 @@ export class Visual implements IVisual {
 
         this.warning = document.createElement("div");
         this.warning.className = "sankey-warning";
+        this.warning.setAttribute("role", "status");
+        this.warning.setAttribute("aria-live", "polite");
 
         this.overlay.appendChild(this.landingPage);
         this.overlay.appendChild(this.warning);
@@ -331,6 +338,41 @@ export class Visual implements IVisual {
 
             this.startViewportPan(event);
         });
+        this.svg.addEventListener("keydown", (event: KeyboardEvent) => {
+            const targets = Array.from(this.svg.querySelectorAll<SVGGraphicsElement>("[data-focus-key]"));
+            const index = targets.indexOf(document.activeElement as SVGGraphicsElement);
+            if (index < 0 || !["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === "Home" ? 0 : event.key === "End" ? targets.length - 1
+                : (index + (event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1) + targets.length) % targets.length;
+            targets[next].focus();
+        });
+        this.svg.addEventListener("focusin", (event: FocusEvent) => {
+            const target = event.target as SVGGraphicsElement;
+            if (!target.hasAttribute("data-focus-key")) return;
+            for (const element of Array.from(this.svg.querySelectorAll("[data-focus-key]"))) element.setAttribute("tabindex", element === target ? "0" : "-1");
+            // Bring keyboard focus back into view after zooming or panning.
+            const bounds = target.getBoundingClientRect();
+            const viewport = this.svg.getBoundingClientRect();
+            if (bounds.left < viewport.left || bounds.right > viewport.right || bounds.top < viewport.top || bounds.bottom > viewport.bottom) {
+                this.zoomState = { scale: 1, translateX: 0, translateY: 0 };
+                this.applyGraphViewportTransform();
+            }
+        });
+
+        const controls = document.createElement("div");
+        controls.className = "sankey-zoom-controls";
+        for (const [label, scale] of [["Zoom in", 1.5], ["Zoom out", 1 / 1.5], ["Reset zoom", 0]] as const) {
+            const button = document.createElement("button");
+            button.textContent = label;
+            button.disabled = !this.allowInteractions;
+            button.addEventListener("click", () => {
+                const bounds = this.svg.getBoundingClientRect();
+                this.zoomTo(scale ? this.zoomState.scale * scale : 1, bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+            });
+            controls.appendChild(button);
+        }
+        this.surface.appendChild(controls);
 
         this.surface.appendChild(this.svg);
         this.surface.appendChild(this.overlay);
@@ -339,6 +381,8 @@ export class Visual implements IVisual {
     }
 
     public update(options: VisualUpdateOptions): void {
+        if (this.destroyed) return;
+        this.cancelGesture?.();
         this.events.renderingStarted(options);
 
         try {
@@ -350,10 +394,12 @@ export class Visual implements IVisual {
             );
             this.configureValueFormatters(dataView);
 
-            const colours = this.nodeColours.update(dataView, changes => this.host.persistProperties(changes));
+            const colours = this.nodeColours.update(dataView, changes => {
+                if (this.allowInteractions) this.host.persistProperties(changes);
+            });
             this.formattingSettings.defaultNodes.paletteMode.value = colours.mode;
             const nodePositionMap = this.parseNodePositionMap(this.formattingSettings.persistedState.nodePositionMap.value);
-            const persistedSelectedNodeName = this.formattingSettings.persistedState.selectedNodeName.value.trim();
+            const persistedSelectedNodeName = this.pendingSelectedNodeName ?? "";
             const hasAssignedFields = Boolean(dataView?.metadata?.columns?.length);
             const styleContext = this.buildAppliedStyleContext(colours.styles, colours.mode);
             const visualData = buildSankeyData(
@@ -397,8 +443,22 @@ export class Visual implements IVisual {
             this.events.renderingFinished(options);
         } catch (error) {
             this.host.eventService.renderingFailed(options, String(error));
-            throw error;
+            this.refreshSelection = undefined;
+            this.currentGraphViewport = undefined;
+            this.svg.replaceChildren();
+            this.hideLandingPage();
+            this.renderMessage("Unable to render these flows. Check the data and formatting, then try again.");
         }
+    }
+
+    public destroy(): void {
+        this.destroyed = true;
+        this.cancelGesture?.();
+        this.refreshSelection = undefined;
+        this.currentGraphViewport = undefined;
+        this.selectionManager.registerOnSelectCallback(() => undefined);
+        this.hideTooltip();
+        this.root.remove();
     }
 
     public getFormattingModel(): powerbi.visuals.FormattingModel {
@@ -435,7 +495,7 @@ export class Visual implements IVisual {
         );
         const decimalPlaces = Math.max(
             0,
-            Math.min(6, Math.round(this.formattingSettings.valueFormatting.decimalPlaces.value)),
+            Math.round(finiteSetting(this.formattingSettings.valueFormatting.decimalPlaces.value, 2, 0, 6)),
         );
 
         this.modelValueFormatter = valueFormatter.create({
@@ -457,7 +517,11 @@ export class Visual implements IVisual {
         hasAssignedFields: boolean,
         selectedNodeName?: string,
     ): void {
+        viewport = { width: finiteSetting(viewport.width, 0, 0, 100000), height: finiteSetting(viewport.height, 0, 0, 100000) };
         this.currentViewport = viewport;
+        this.root.classList.toggle("high-contrast", this.host.colorPalette.isHighContrast);
+        this.root.style.setProperty("--sankey-foreground", safeColour(this.host.colorPalette.foreground.value));
+        this.root.style.setProperty("--sankey-background", safeColour(this.host.colorPalette.background.value, "#ffffff"));
         this.surface.style.width = `${viewport.width}px`;
         this.surface.style.height = `${viewport.height}px`;
         this.hoveredLinkKey = undefined;
@@ -471,7 +535,7 @@ export class Visual implements IVisual {
             width: viewport.width,
             height: viewport.height,
             viewBox: `0 0 ${viewport.width} ${viewport.height}`,
-            role: "img",
+            role: "group",
             "aria-label": "Sankey diagram",
             tabindex: -1,
         });
@@ -490,6 +554,7 @@ export class Visual implements IVisual {
 
         if (visualData.nodes.length === 0 || visualData.links.length === 0) {
             this.renderMessage("No valid Sankey flows were found. Use Source->Target Pair(s) values like A -> B and positive numeric Values.");
+            this.renderWarnings(visualData.warnings);
             return;
         }
 
@@ -518,17 +583,27 @@ export class Visual implements IVisual {
             .nodeAlign(alignByInputOrder)
             .nodeSort(null)
             .linkSort(null)
-            .nodeWidth(this.formattingSettings.layout.nodeWidth.value)
-            .nodePadding(this.formattingSettings.layout.nodePadding.value)
+            .nodeWidth(Math.min(layoutWidth, finiteSetting(this.formattingSettings.layout.nodeWidth.value, 18, 8, 48)))
+            .nodePadding(finiteSetting(this.formattingSettings.layout.nodePadding.value, 18, 4, 80))
             .extent([
                 [dragBounds.left, dragBounds.top],
                 [dragBounds.right, dragBounds.bottom],
             ]);
 
+        const maxValue = Math.max(...visualData.links.map(link => link.value));
+        if (visualData.links.some(link => link.value / maxValue < 1e-12)) {
+            this.renderMessage("Flow values differ too greatly to lay out reliably. Filter or rescale the data.");
+            return;
+        }
         const sankeyGraph = sankeyLayout({
             nodes: visualData.nodes.map((node: VisualNode) => ({ ...node })),
-            links: visualData.links.map((link: VisualLink) => ({ ...link })),
+            links: visualData.links.map((link: VisualLink) => ({ ...link, value: link.value / maxValue })),
         });
+        sankeyGraph.links.forEach((link, index) => { link.value = visualData.links[index].value; });
+        sankeyGraph.nodes.forEach(node => { node.value = Math.max(node.incomingValue, node.outgoingValue); });
+        if (sankeyGraph.nodes.some(node => ![node.x0, node.x1, node.y0, node.y1].every(Number.isFinite))) {
+            throw new Error("Non-finite layout coordinates");
+        }
 
         this.applyPersistedNodePositions(sankeyGraph, nodePositionMap, dragBounds);
         sankeyLayout.update(sankeyGraph);
@@ -638,7 +713,7 @@ export class Visual implements IVisual {
             setAttributes(path, {
                 fill: "none",
                 "stroke-linecap": "butt",
-                tabindex: 0,
+                tabindex: -1,
                 focusable: "true",
                 role: this.allowInteractions ? "button" : "img",
                 "aria-label": this.getLinkAriaLabel(link),
@@ -668,6 +743,9 @@ export class Visual implements IVisual {
                 this.hoveredLinkKey = link.key;
                 this.showLinkTooltip(link, event.clientX, event.clientY);
                 refreshGraph();
+            });
+            path.addEventListener("pointerup", (event: PointerEvent) => {
+                if (event.pointerType === "touch") this.showTooltip(this.getLinkTooltipItems(link), link.selectionIds, event.clientX, event.clientY, true);
             });
 
             path.addEventListener("mousemove", (event: MouseEvent) => {
@@ -737,7 +815,7 @@ export class Visual implements IVisual {
             setAttributes(rect, {
                 rx: 4,
                 ry: 4,
-                tabindex: 0,
+                tabindex: -1,
                 focusable: "true",
                 role: this.allowInteractions ? "button" : "img",
                 "aria-label": this.getNodeAriaLabel(node),
@@ -789,6 +867,9 @@ export class Visual implements IVisual {
 
             rect.addEventListener("mouseenter", (event: MouseEvent) => {
                 this.showNodeTooltip(node, event.clientX, event.clientY);
+            });
+            rect.addEventListener("pointerup", (event: PointerEvent) => {
+                if (event.pointerType === "touch" && !this.suppressClickSelection) this.showTooltip(this.getNodeTooltipItems(node), node.selectionIds, event.clientX, event.clientY, true);
             });
 
             rect.addEventListener("mousemove", (event: MouseEvent) => {
@@ -845,6 +926,7 @@ export class Visual implements IVisual {
         });
 
         this.refreshSelection = refreshGraph;
+        this.svg.querySelector("[data-focus-key]")?.setAttribute("tabindex", "0");
         refreshGraph();
     }
 
@@ -936,6 +1018,7 @@ export class Visual implements IVisual {
     private startViewportPan(event: PointerEvent): void {
         if (
             !this.allowInteractions
+            || this.cancelGesture
             || event.button !== 0
             || !this.currentViewport
             || !this.currentGraphViewport
@@ -958,6 +1041,7 @@ export class Visual implements IVisual {
         this.svg.setPointerCapture(event.pointerId);
 
         const handlePointerMove = (moveEvent: PointerEvent): void => {
+            if (moveEvent.pointerId !== event.pointerId) return;
             const deltaX = moveEvent.clientX - startClientX;
             const deltaY = moveEvent.clientY - startClientY;
 
@@ -974,6 +1058,8 @@ export class Visual implements IVisual {
         };
 
         const finishPan = (): void => {
+            this.cancelGesture = undefined;
+            this.svg.removeEventListener("lostpointercapture", handlePointerCancel);
             this.svg.classList.remove("is-panning");
 
             if (this.svg.hasPointerCapture(event.pointerId)) {
@@ -989,14 +1075,18 @@ export class Visual implements IVisual {
             }
         };
 
-        const handlePointerUp = (): void => {
+        const handlePointerUp = (upEvent: PointerEvent): void => {
+            if (upEvent.pointerId !== event.pointerId) return;
             finishPan();
         };
 
-        const handlePointerCancel = (): void => {
+        const handlePointerCancel = (cancelEvent: PointerEvent): void => {
+            if (cancelEvent.pointerId !== event.pointerId) return;
             finishPan();
         };
 
+        this.cancelGesture = finishPan;
+        this.svg.addEventListener("lostpointercapture", handlePointerCancel);
         this.svg.addEventListener("pointermove", handlePointerMove);
         this.svg.addEventListener("pointerup", handlePointerUp);
         this.svg.addEventListener("pointercancel", handlePointerCancel);
@@ -1083,7 +1173,7 @@ export class Visual implements IVisual {
         dragBounds: DragBounds,
         refreshGraph: () => void,
     ): void {
-        if (!this.allowInteractions || event.button !== 0) {
+        if (!this.allowInteractions || this.cancelGesture || event.button !== 0) {
             return;
         }
 
@@ -1117,6 +1207,7 @@ export class Visual implements IVisual {
         };
 
         const handlePointerMove = (moveEvent: PointerEvent): void => {
+            if (moveEvent.pointerId !== event.pointerId) return;
             const deltaX = moveEvent.clientX - startClientX;
             const deltaY = moveEvent.clientY - startClientY;
 
@@ -1139,7 +1230,9 @@ export class Visual implements IVisual {
             scheduleDragFrame();
         };
 
-        const finishDrag = (): void => {
+        const finishDrag = (commit = true): void => {
+            this.cancelGesture = undefined;
+            rect.removeEventListener("lostpointercapture", handlePointerCancel);
             rect.classList.remove("is-dragging");
 
             if (rect.hasPointerCapture(event.pointerId)) {
@@ -1155,7 +1248,7 @@ export class Visual implements IVisual {
                 animationFrameId = undefined;
             }
 
-            if (!moved) {
+            if (!moved || !commit) {
                 return;
             }
 
@@ -1163,17 +1256,21 @@ export class Visual implements IVisual {
             sankeyLayout.update(graph);
             refreshGraph();
             this.suppressClickSelection = true;
-            this.persistNodePositions(graph, dragBounds);
+            this.persistNodePositions(graph, dragBounds, node.id);
         };
 
-        const handlePointerUp = (): void => {
+        const handlePointerUp = (upEvent: PointerEvent): void => {
+            if (upEvent.pointerId !== event.pointerId) return;
             finishDrag();
         };
 
-        const handlePointerCancel = (): void => {
-            finishDrag();
+        const handlePointerCancel = (cancelEvent: PointerEvent): void => {
+            if (cancelEvent.pointerId !== event.pointerId) return;
+            finishDrag(false);
         };
 
+        this.cancelGesture = () => finishDrag(false);
+        rect.addEventListener("lostpointercapture", handlePointerCancel);
         rect.addEventListener("pointermove", handlePointerMove);
         rect.addEventListener("pointerup", handlePointerUp);
         rect.addEventListener("pointercancel", handlePointerCancel);
@@ -1214,11 +1311,11 @@ export class Visual implements IVisual {
         });
     }
 
-    private persistNodePositions(graph: SankeyGraph<VisualNode, VisualLink>, dragBounds: DragBounds): void {
+    private persistNodePositions(graph: SankeyGraph<VisualNode, VisualLink>, dragBounds: DragBounds, movedId: string): void {
         const existingPositionMap = this.parseNodePositionMap(this.formattingSettings.persistedState.nodePositionMap.value);
         const nextPositionMap: NodePositionMap = {
-            ...existingPositionMap,
-            ...this.buildNodePositionMap(graph, dragBounds),
+            ...Object.fromEntries(Object.entries(existingPositionMap).filter(([id]) => graph.nodes.some(node => node.id === id))),
+            [movedId]: this.buildNodePositionMap(graph, dragBounds)[movedId],
         };
         const currentSerialized = this.serializeNodePositionMap(existingPositionMap);
         const nextSerialized = this.serializeNodePositionMap(nextPositionMap);
@@ -1243,7 +1340,7 @@ export class Visual implements IVisual {
     private buildNodePositionMap(graph: SankeyGraph<VisualNode, VisualLink>, dragBounds: DragBounds): NodePositionMap {
         const layoutWidth = Math.max(1, dragBounds.right - dragBounds.left);
         const layoutHeight = Math.max(1, dragBounds.bottom - dragBounds.top);
-        const positionMap: NodePositionMap = {};
+        const positionMap: NodePositionMap = Object.create(null);
 
         graph.nodes.forEach((node: GraphNode) => {
             const nodeWidth = Math.max(1, (node.x1 || 0) - (node.x0 || 0));
@@ -1266,8 +1363,8 @@ export class Visual implements IVisual {
         }
 
         try {
-            const parsed = JSON.parse(jsonValue) as Record<string, unknown>;
-            const nodePositionMap: NodePositionMap = {};
+            const parsed = readDictionary(jsonValue);
+            const nodePositionMap: NodePositionMap = Object.create(null);
 
             Object.keys(parsed || {}).forEach((key: string) => {
                 const value = parsed[key];
@@ -1302,8 +1399,8 @@ export class Visual implements IVisual {
     }
 
     private serializeNodePositionMap(nodePositionMap: NodePositionMap): string {
-        const sortedKeys = Object.keys(nodePositionMap).sort((left: string, right: string) => left.localeCompare(right));
-        const normalized: NodePositionMap = {};
+        const sortedKeys = Object.keys(nodePositionMap).sort((left: string, right: string) => left.localeCompare(right)).slice(0, maxStateEntries);
+        const normalized: NodePositionMap = Object.create(null);
 
         sortedKeys.forEach((key: string) => {
             const currentPosition = nodePositionMap[key];
@@ -1320,7 +1417,7 @@ export class Visual implements IVisual {
             normalized[key] = nextPosition;
         });
 
-        return JSON.stringify(normalized);
+        return writeDictionary(normalized);
     }
 
     private toPersistedStyle(color: string, opacity: number): PersistedStyle {
@@ -1331,34 +1428,7 @@ export class Visual implements IVisual {
         visualData: SankeyVisualData,
         persistedSelectedNodeName: string,
     ): string | undefined {
-        if (this.pendingClearSelection) {
-            if (persistedSelectedNodeName.length === 0) {
-                this.pendingClearSelection = false;
-            }
-
-            return undefined;
-        }
-
-        if (this.pendingSelectedNodeName) {
-            if (persistedSelectedNodeName === this.pendingSelectedNodeName) {
-                this.pendingSelectedNodeName = undefined;
-            }
-
-            if (visualData.nodes.some((node: VisualNode) => node.id === this.pendingSelectedNodeName)) {
-                return this.pendingSelectedNodeName;
-            }
-
-            this.pendingSelectedNodeName = undefined;
-        }
-
-        if (
-            persistedSelectedNodeName.length > 0
-            && visualData.nodes.some((node: VisualNode) => node.id === persistedSelectedNodeName)
-        ) {
-            return persistedSelectedNodeName;
-        }
-
-        return undefined;
+        return visualData.nodes.some(node => node.id === persistedSelectedNodeName) ? persistedSelectedNodeName : undefined;
     }
 
     private getNodeFormatTarget(
@@ -1502,14 +1572,14 @@ export class Visual implements IVisual {
         this.showLinkTooltip(link, x, y);
     }
 
-    private showTooltip(dataItems: TooltipItem[], identities: ISelectionId[], clientX: number, clientY: number): void {
+    private showTooltip(dataItems: TooltipItem[], identities: ISelectionId[], clientX: number, clientY: number, isTouchEvent = false): void {
         if (!this.host.tooltipService.enabled()) {
             return;
         }
 
         this.host.tooltipService.show({
             coordinates: [clientX, clientY],
-            isTouchEvent: false,
+            isTouchEvent,
             dataItems,
             identities,
         });
@@ -1552,7 +1622,7 @@ export class Visual implements IVisual {
             y: (y0 + y1) / 2,
             "text-anchor": labelAnchor,
             "dominant-baseline": "middle",
-            "font-size": this.formattingSettings.labels.fontSize.value,
+            "font-size": finiteSetting(this.formattingSettings.labels.fontSize.value, 12, 8, 28),
             fill: this.host.colorPalette.isHighContrast
                 ? this.host.colorPalette.foreground.value
                 : this.formattingSettings.labels.fill.value.value,
@@ -1572,7 +1642,7 @@ export class Visual implements IVisual {
             y: centerY,
             "text-anchor": "middle",
             "dominant-baseline": "middle",
-            "font-size": this.formattingSettings.linkLabels.fontSize.value,
+            "font-size": finiteSetting(this.formattingSettings.linkLabels.fontSize.value, 10, 8, 28),
             fill: this.host.colorPalette.isHighContrast
                 ? this.host.colorPalette.foreground.value
                 : this.formattingSettings.linkLabels.fill.value.value,
@@ -1633,13 +1703,13 @@ export class Visual implements IVisual {
     }
 
     private showContextMenuAtCoordinates(selectionId: ISelectionId | undefined, x: number, y: number): void {
-        void this.selectionManager.showContextMenu(
+        void Promise.resolve(this.selectionManager.showContextMenu(
             selectionId || ({} as ISelectionId),
             {
                 x,
                 y,
             },
-        );
+        )).catch(() => this.renderWarnings(["The Power BI context menu is unavailable. Please try again."]));
     }
 
     private selectVisualDataPoint(selectionIds: ISelectionId[], multiSelect: boolean): void {
@@ -1647,38 +1717,29 @@ export class Visual implements IVisual {
             return;
         }
 
-        void this.selectionManager.select(selectionIds, multiSelect).then(() => this.syncSelection());
+        void Promise.resolve(this.selectionManager.select(selectionIds, multiSelect)).then(() => this.syncSelection())
+            .catch(() => this.renderWarnings(["Power BI could not apply the selection. Please try again."]));
     }
 
     private syncSelection(): void {
+        if (this.destroyed) return;
         const selectionIds = this.selectionManager.getSelectionIds() as ISelectionId[];
         this.selectedRowKeys = new Set(selectionIds.map(id => id.getKey()));
         this.refreshSelection?.();
     }
 
     private isDataPointSelected(selectionIds: ISelectionId[]): boolean {
-        return selectionIds.some(id => this.selectedRowKeys.has(id.getKey()));
+        if (!this.selectedRowKeys.size) return false;
+        const cached = this.selectionCache.get(selectionIds);
+        if (cached?.keys === this.selectedRowKeys) return cached.selected;
+        const selected = selectionIds.some(id => this.selectedRowKeys.has(id.getKey()));
+        this.selectionCache.set(selectionIds, { keys: this.selectedRowKeys, selected });
+        return selected;
     }
 
     private persistSelectedNodeName(nodeId?: string): void {
         this.pendingSelectedNodeName = nodeId;
-        this.pendingClearSelection = !nodeId;
-        this.host.persistProperties({
-            merge: [
-                {
-                    objectName: "persistedState",
-                    selector: undefined,
-                    properties: {
-                        selectedNodeName: nodeId || "",
-                        selectedLinkName: "",
-                        ...(nodeId ? {} : {
-                            nodeFormatSyncState: "",
-                            linkFormatSyncState: "",
-                        }),
-                    },
-                },
-            ],
-        });
+        this.host.refreshHostData();
     }
 
     private selectNode(node: VisualNode, multiSelect: boolean): void {
@@ -1705,7 +1766,8 @@ export class Visual implements IVisual {
         }
 
         this.persistSelectedNodeName(undefined);
-        void this.selectionManager.clear().then(() => this.syncSelection());
+        void Promise.resolve(this.selectionManager.clear()).then(() => this.syncSelection())
+            .catch(() => this.renderWarnings(["Power BI could not clear the selection. Please try again."]));
     }
 
     private addPersistedStateResetDescriptors(formattingModel: powerbi.visuals.FormattingModel): void {

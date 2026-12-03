@@ -1,12 +1,13 @@
 import powerbi from "powerbi-visuals-api";
 import { parseStyleMap, StyleMap } from "./data";
 import { defaultNodePaletteMode, isNodePaletteMode, NodePaletteMode } from "./palettes";
+import { readDictionary, safeColour, validKey, maxStateEntries, maxKeyLength } from "./validation";
 
 type PaletteState = { mode: NodePaletteMode; revision: number };
 
 function readPaletteState(value: unknown): PaletteState | undefined {
     try {
-        const state = JSON.parse(typeof value === "string" ? value : "") as Partial<PaletteState> | null;
+        const state = readDictionary(value) as Partial<PaletteState>;
         return state && isNodePaletteMode(state.mode) && Number.isSafeInteger(state.revision) && state.revision >= 0
             ? state as PaletteState : undefined;
     } catch {
@@ -35,7 +36,7 @@ export class NodeColours {
         if (!dataView) return { mode: this.state?.mode ?? defaultNodePaletteMode, styles: {} };
         const objects = dataView?.metadata?.objects;
         const saved = readPaletteState(objects?.persistedState?.paletteState);
-        const previous = this.state ?? saved;
+        const previous = saved;
         const migrating = !previous;
         const rawMode = objects?.defaultNodes?.paletteMode;
         const legacyReportPalette = migrating && objects?.defaultNodes?.useThemePalette === true;
@@ -43,18 +44,20 @@ export class NodeColours {
             : typeof rawMode === "string" && isNodePaletteMode(rawMode) ? rawMode
                 : defaultNodePaletteMode;
         const changed = previous !== undefined && previous.mode !== mode;
-        this.state = { mode, revision: (previous?.revision ?? 0) + (changed ? 1 : 0) };
+        this.state = { mode, revision: changed ? ((previous?.revision ?? 0) + 1) % Number.MAX_SAFE_INTEGER : previous?.revision ?? 0 };
 
         const instances = objects?.defaultNodes?.$instances ?? {};
-        this.instanceIds = Object.keys(instances);
+        this.instanceIds = Object.keys(instances).filter(id => id.length <= maxKeyLength + 64).slice(0, maxStateEntries);
         const styles: StyleMap = migrating
-            ? parseStyleMap(objects?.persistedState?.nodeStyleMap as string | undefined) : {};
+            ? parseStyleMap(objects?.persistedState?.nodeStyleMap as string | undefined) : Object.create(null);
         for (const id of this.instanceIds) {
             try {
-                const [revision, nodeId] = JSON.parse(id);
-                if (revision !== this.state.revision || typeof nodeId !== "string") continue;
+                const identifier = JSON.parse(id);
+                if (!Array.isArray(identifier) || identifier.length !== 2) continue;
+                const [revision, nodeId] = identifier;
+                if (revision !== this.state.revision || typeof nodeId !== "string" || !validKey(nodeId)) continue;
                 const fill = instances[id].fill as powerbi.Fill | undefined;
-                const color = fill?.solid?.color;
+                const color = safeColour(fill?.solid?.color, "");
                 const opacity = instances[id].opacity;
                 if (typeof color === "string" && color.trim()) {
                     styles[nodeId] = { color, opacity: typeof opacity === "number" && Number.isFinite(opacity)

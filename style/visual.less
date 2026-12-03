@@ -19,6 +19,7 @@
 
 .sankey-svg.is-pannable {
     cursor: grab;
+    touch-action: none;
 }
 
 .sankey-svg.is-panning {
@@ -132,5 +133,26 @@
 
 .sankey-link:focus,
 .sankey-node:focus {
-    outline: none;
+    outline: 2px solid #0f172a;
+    outline-offset: 3px;
+}
+
+.sankey-zoom-controls {
+    position: absolute;
+    bottom: 2px;
+    right: 4px;
+    z-index: 1;
+    display: flex;
+    gap: 4px;
+    button { min-height: 28px; }
+}
+
+.sankey-root.high-contrast {
+    .sankey-warning, .sankey-landing, .sankey-zoom-controls button {
+        color: var(--sankey-foreground);
+        background: var(--sankey-background);
+        border: 1px solid var(--sankey-foreground);
+    }
+    .sankey-landing-title, .sankey-landing-hint { color: inherit; }
+    .sankey-link:focus, .sankey-node:focus { outline-color: var(--sankey-foreground); }
 }

@@ -59,3 +59,7 @@ This visual was developed with assistance from GPT models using OpenAI's Codex. 
 Report issues or request features on [GitHub Issues](https://github.com/Fred-Wu/sankeyVisual/issues).
 
 For development setup, testing and pull requests, see [Contributing](CONTRIBUTING.md).
+
+## Review and privacy
+
+See [review follow-up](docs/review-follow-up.md) for the implemented safeguards, input limits and remaining Power BI host checks. The [privacy statement](PRIVACY.md) describes report-local formatting persistence. Security reports follow [SECURITY.md](SECURITY.md).

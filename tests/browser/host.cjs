@@ -33,6 +33,7 @@ function createHost(options = {}) {
         showContextMenu: async (id, position) => records.menus.push({ key: id.getKey?.(), position }),
     };
     const host = {
+        refreshHostData: () => {},
         locale: options.locale || 'en-AU',
         hostCapabilities: { allowInteractions: options.allowInteractions !== false },
         colorPalette: {

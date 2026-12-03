@@ -1,0 +1,11 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { createHash } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+const version = require('../package.json').version;
+const file = `dist/sankey-visual-${version}.pbiviz`;
+const digest = () => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const first = digest();
+execFileSync(process.execPath, [process.env.npm_execpath, 'run', 'package'], { stdio: 'inherit' });
+assert.equal(digest(), first, 'Repeated packaging must produce identical bytes');
+console.log(`PASS: repeated package SHA-256 ${first}`);

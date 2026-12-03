@@ -103,7 +103,7 @@ class LabelsCardSettings extends Card {
 
     fill = new ColorPicker({
         name: "fill",
-        displayName: "Color",
+        displayName: "Colour",
         value: { value: "#1f2933" },
     });
 
@@ -141,7 +141,7 @@ class LinkLabelsCardSettings extends Card {
 
     fill = new ColorPicker({
         name: "fill",
-        displayName: "Color",
+        displayName: "Colour",
         value: { value: "#475569" },
     });
 

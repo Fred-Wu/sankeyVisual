@@ -110,7 +110,7 @@ test('report and D3 palettes render with migrated node overrides', async ({ page
     await mount(page, { objects: {
         defaultNodes: { useThemePalette: false, paletteMode: 'singleColor' },
         persistedState: { nodeGlobalStyle: JSON.stringify({ color: '#123456', opacity: 60 }),
-            nodeStyleMap: JSON.stringify({ 'East (L1)': { color: '#abcdef', opacity: 30 } }) },
+            nodeStyleMap: JSON.stringify({ "[0,\"stage0\",\"string\",\"East\"]": { color: '#abcdef', opacity: 30 } }) },
     } });
     await expect(node(page, 'East')).toHaveAttribute('fill', '#abcdef');
     await expect(node(page, 'East')).toHaveAttribute('fill-opacity', '0.3');
@@ -184,7 +184,8 @@ test('context menus work by mouse and keyboard for nodes, links and background',
     await page.locator('.sankey-svg').click({ button: 'right', position: { x: 10, y: 10 } });
     const menus = await page.evaluate(() => window.app.records.menus);
     expect(menus).toHaveLength(5);
-    expect(menus.slice(0, 4).every(menu => typeof menu.key === 'string')).toBe(true);
+    expect([menus[0], menus[2], menus[3]].every(menu => menu.key === undefined)).toBe(true);
+    expect(typeof menus[1].key).toBe("string");
     expect(menus[4].key).toBeUndefined();
 });
 
@@ -270,7 +271,7 @@ test('zoom requires a modifier, supports panning and resets at the minimum scale
 });
 
 test('legacy and malformed saved positions do not produce invalid geometry', async ({ page }) => {
-    for (const nodePositionMap of ['{broken', JSON.stringify({ 'West (L1)': 0.2, 'East (L1)': { x: -10, y: 8 }, 'Online (L2)': { x: 'bad' }, 'A (L3)': null })]) {
+    for (const nodePositionMap of ['{broken', JSON.stringify({ "[0,\"stage0\",\"string\",\"West\"]": 0.2, "[0,\"stage0\",\"string\",\"East\"]": { x: -10, y: 8 }, "[1,\"stage1\",\"string\",\"Online\"]": { x: 'bad' }, "[2,\"stage2\",\"string\",\"A\"]": null })]) {
         await mount(page, { objects: { persistedState: { nodePositionMap } } });
         for (const rect of await geometry(page)) {
             expect(rect.x).toBeGreaterThanOrEqual(80);
@@ -297,7 +298,7 @@ test('format pane edits persist selected-node colours without changing other nod
     await expect(node(page, 'East')).toHaveAttribute('fill', '#ff8800');
     await expect(node(page, 'West')).toHaveAttribute('fill', '#4e79a7');
     const objects = await page.evaluate(() => window.app.objects);
-    expect(objects.defaultNodes.$instances['[0,"East (L1)"]'].fill.solid.color).toBe('#ff8800');
+    expect(objects.defaultNodes.$instances["[0,\"[0,\\\"stage0\\\",\\\"string\\\",\\\"East\\\"]\"]"].fill.solid.color).toBe('#ff8800');
 });
 
 test('legacy link settings are cleaned up without applying the old shared colour', async ({ page }) => {
@@ -331,9 +332,9 @@ test('rendering failures are reported to the host', async ({ page }) => {
     await mount(page);
     const result = await page.evaluate(() => {
         window.app.host.colorPalette.getColor = () => { throw new Error('palette unavailable'); };
-        try { window.app.render(); } catch (error) { return { message: error.message, events: window.app.records.events }; }
+        window.app.render(); return { nodes: document.querySelectorAll('.sankey-node').length, events: window.app.records.events };
     });
-    expect(result.message).toBe('palette unavailable');
+    expect(result.nodes).toBe(0);
     expect(result.events.at(-1)).toMatchObject({ name: 'renderingFailed', error: 'Error: palette unavailable' });
 });
 
@@ -375,7 +376,7 @@ test('dragging at a zoomed scale clamps nodes to graph bounds', async ({ page })
 test('hover colour handling accepts short hex, RGB and named colours', async ({ page }) => {
     for (const [colour, expected] of [['#123', 'rgb(84, 96, 108)'], ['rgb(10, 20, 30)', 'rgb(79, 86, 93)'], ['red', 'red']]) {
         await mount(page, { rows: [['A', 'B', 1]], objects: {
-            persistedState: { nodeStyleMap: JSON.stringify({ 'A (L1)': { color: colour, opacity: 90 } }) },
+            persistedState: { nodeStyleMap: JSON.stringify({ "[0,\"stage0\",\"string\",\"A\"]": { color: colour, opacity: 90 } }) },
         } });
         await page.locator('.sankey-link').focus();
         await expect(page.locator('.sankey-link')).toHaveAttribute('stroke', expected);

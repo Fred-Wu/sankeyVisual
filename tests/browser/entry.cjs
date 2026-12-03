@@ -14,6 +14,7 @@ function build(rows, options = {}) {
 }
 
 function mount(options = {}) {
+    window.app?.visual.destroy();
     document.getElementById('visual')?.remove();
     const element = document.createElement('div');
     element.id = 'visual';
@@ -55,9 +56,10 @@ function mount(options = {}) {
             app.render();
         },
     };
+    host.refreshHostData = () => app.render();
     window.app = app;
     app.render();
     return app;
 }
 
-window.sankeyTest = { ...data, ...palettes, VisualFormattingSettingsModel, alignByInputOrder, csvParse, dataView, createHost, styles, build, mount };
+window.sankeyTest = { Visual, ...require("../../src/validation"), ...data, ...palettes, VisualFormattingSettingsModel, alignByInputOrder, csvParse, dataView, createHost, styles, build, mount };

@@ -71,7 +71,7 @@ jobs:
           echo "VISUAL_VERSION=$version" >> "$GITHUB_ENV"
           cd release-artifacts
           test -f "sankey-visual-$version.pbiviz"
-          sha256sum "sankey-visual-$version.pbiviz" > SHA256SUMS.txt
+          sha256sum "sankey-visual-$version.pbiviz" build-info.json > SHA256SUMS.txt
 
       - name: Publish development build
         if: github.ref == 'refs/heads/main'
@@ -85,12 +85,12 @@ jobs:
           else
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/development -f sha="$GITHUB_SHA"
           fi
-          gh release create development release-artifacts/*.pbiviz release-artifacts/SHA256SUMS.txt \
+          gh release create development release-artifacts/*.pbiviz release-artifacts/SHA256SUMS.txt release-artifacts/build-info.json \
             --verify-tag --title 'Sankey Visual Development Build' --prerelease --latest=false --notes-file release-notes.md
 
       - name: Publish numbered release
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" release-artifacts/*.pbiviz release-artifacts/SHA256SUMS.txt \
+          gh release create "$GITHUB_REF_NAME" release-artifacts/*.pbiviz release-artifacts/SHA256SUMS.txt release-artifacts/build-info.json \
             --verify-tag --title "Sankey Visual $VISUAL_VERSION" --notes-file release-notes.md
