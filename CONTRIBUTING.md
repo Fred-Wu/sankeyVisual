@@ -21,3 +21,13 @@ Use `npm start` to start the visual development server. Run `npm run package` to
 ## Submit a change
 
 Keep changes focused and include a regression test for a bug fix. Run `npm run check` before submitting a pull request, and describe the user-facing change and how it was validated.
+
+Every code change, including tests, dependencies and workflows, needs a version increase. Run `npm run version:bump` before committing to update all version fields together (for example, `0.0.1.0` to `0.0.1.1`). Documentation-only changes do not need a bump. CI checks the increase against the pull request base or the previous pushed commit.
+
+## Release
+
+The Release workflow runs the full CI checks and publishes a development build when code is pushed to `main`. The GitHub pre-release named **Sankey Flow Development Build** contains the `.pbiviz` and its SHA-256 checksum.
+
+To publish a numbered GitHub release, push a `v*` tag that matches the package version, for example `v0.0.1.0`. The tagged commit must belong to `main`, and all CI checks must pass. Running **Release** manually from the Actions page rebuilds the development release from `main`. AppSource submission is separate.
+
+Release notes come from [CHANGELOG.md](CHANGELOG.md). Development builds use `Unreleased`, falling back to the latest version section. Numbered releases use the matching version section, falling back to `Unreleased`, and fail if neither contains notes.

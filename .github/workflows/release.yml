@@ -1,0 +1,97 @@
+name: Release
+run-name: Release Sankey Flow from ${{ github.ref_name }}
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sankey-release
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source and main history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Validate release source and tag
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/main || { echo 'Release commits must belong to main.' >&2; exit 1; }
+          if [[ "$GITHUB_REF_TYPE" == 'tag' ]]; then
+            expected=$(node -p '"v" + require("./pbiviz.json").visual.version')
+            test "$GITHUB_REF_NAME" = "$expected" || { echo "Tag must match the visual version: $expected" >&2; exit 1; }
+          fi
+
+  test:
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out tested source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Download validated visual
+        run: gh run download "$GITHUB_RUN_ID" --name sankey-visual --dir release-artifacts
+
+      - name: Extract changelog notes
+        run: node scripts/release-notes.cjs
+
+      - name: Verify release asset and generate checksum
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./pbiviz.json").visual.version')
+          guid=$(node -p 'require("./pbiviz.json").visual.guid')
+          echo "VISUAL_VERSION=$version" >> "$GITHUB_ENV"
+          cd release-artifacts
+          test -f "$guid.$version.pbiviz"
+          sha256sum "$guid.$version.pbiviz" > SHA256SUMS.txt
+
+      - name: Publish development build
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          if gh release view development >/dev/null 2>&1; then
+            gh release delete development --yes
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/development" >/dev/null 2>&1; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/development" -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/development -f sha="$GITHUB_SHA"
+          fi
+          gh release create development release-artifacts/*.pbiviz release-artifacts/SHA256SUMS.txt \
+            --verify-tag --title 'Sankey Flow Development Build' --prerelease --latest=false --notes-file release-notes.md
+
+      - name: Publish numbered release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" release-artifacts/*.pbiviz release-artifacts/SHA256SUMS.txt \
+            --verify-tag --title "Sankey Flow $VISUAL_VERSION" --notes-file release-notes.md

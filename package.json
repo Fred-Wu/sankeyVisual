@@ -1,12 +1,14 @@
 {
   "name": "powerbi-sankey-flow-visual",
   "description": "Sankey flow custom visual for Power BI.",
-  "version": "1.0.0.0",
+  "version": "0.0.1.0",
   "license": "MIT",
   "scripts": {
     "pbiviz": "pbiviz",
     "start": "pbiviz start",
-    "package": "pbiviz package --certification-audit && node scripts/include-notices.cjs",
+    "package": "npm run version:check && pbiviz package --certification-audit && node scripts/include-notices.cjs",
+    "version:check": "node scripts/version.cjs check",
+    "version:bump": "node scripts/version.cjs bump",
     "eslint": "npx eslint . --ext .js,.jsx,.ts,.tsx",
     "lint": "npm run eslint",
     "typecheck": "tsc --noEmit",
@@ -15,7 +17,7 @@
     "test:browser": "playwright test",
     "test:package": "npm run package && node tests/package-smoke.cjs",
     "audit": "npm audit --audit-level=moderate",
-    "check": "npm run lint && npm run typecheck && npm test && npm run audit && npm run test:package"
+    "check": "npm run version:check && npm run lint && npm run typecheck && npm test && npm run audit && npm run test:package"
   },
   "dependencies": {
     "@types/d3": "7.4.3",
