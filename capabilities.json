@@ -167,28 +167,32 @@
                     "type": {
                         "enumeration": [
                             {
-                                "displayName": "Single color",
-                                "value": "singleColor"
+                                "displayName": "Report palette",
+                                "value": "reportPalette"
                             },
                             {
-                                "displayName": "Tableau",
+                                "displayName": "Category10",
+                                "value": "category10"
+                            },
+                            {
+                                "displayName": "Observable10",
+                                "value": "observable10"
+                            },
+                            {
+                                "displayName": "Tableau10",
                                 "value": "tableau"
                             },
                             {
-                                "displayName": "Okabe-Ito",
-                                "value": "okabeIto"
+                                "displayName": "Dark2",
+                                "value": "dark2"
                             },
                             {
-                                "displayName": "Soft modern",
-                                "value": "softModern"
+                                "displayName": "Set2",
+                                "value": "set2"
                             },
                             {
-                                "displayName": "Muted executive",
-                                "value": "mutedExecutive"
-                            },
-                            {
-                                "displayName": "IBM Carbon",
-                                "value": "ibmCarbon"
+                                "displayName": "Paired",
+                                "value": "paired"
                             }
                         ]
                     }
@@ -200,6 +204,11 @@
                                 "color": true
                             }
                         }
+                    }
+                },
+                "opacity": {
+                    "type": {
+                        "numeric": true
                     }
                 }
             }
@@ -242,6 +251,11 @@
                     }
                 },
                 "linkFormatSyncState": {
+                    "type": {
+                        "text": true
+                    }
+                },
+                "paletteState": {
                     "type": {
                         "text": true
                     }

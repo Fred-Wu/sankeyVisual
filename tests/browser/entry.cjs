@@ -5,7 +5,7 @@ const { VisualFormattingSettingsModel } = require('../../src/settings');
 const { alignByInputOrder } = require('../../src/layout');
 const { csvParse } = require('d3-dsv');
 
-const { styles, createHost, dataView } = require('./host.cjs');
+const { styles, createHost, dataView, applyProperties } = require('./host.cjs');
 
 function build(rows, options = {}) {
     const { host } = createHost(options);
@@ -40,14 +40,20 @@ function mount(options = {}) {
                 const pending = records.persisted.slice(applied);
                 if (!pending.length) return;
                 applied = records.persisted.length;
-                for (const request of pending) for (const item of request.merge || []) {
-                    if (view) Object.assign(view.metadata.objects[item.objectName] ||= {}, item.properties);
-                }
+                for (const request of pending) if (view) applyProperties(view.metadata.objects, request);
                 app.render();
             }
             throw new Error('Persisted formatting did not settle');
         },
         get objects() { return view?.metadata.objects; },
+        editColour(color, descriptor) {
+            descriptor ||= visual.getFormattingModel().cards.find(card => card.displayName === 'Node Format')
+                .groups.flatMap(group => group.slices).find(slice => slice.control.type === 'ColorPicker')
+                .control.properties.descriptor;
+            applyProperties(view.metadata.objects, { merge: [{ objectName: descriptor.objectName,
+                selector: descriptor.selector, properties: { [descriptor.propertyName]: { solid: { color } } } }] });
+            app.render();
+        },
     };
     window.app = app;
     app.render();

@@ -47,10 +47,9 @@ import {
     PersistedStyle,
     SankeyVisualData,
     StyleMap,
-    parseStyleMap,
-    serializeStyleMap,
 } from "./data";
-import { defaultNodePaletteMode, getNodePaletteColors, isNodePaletteMode, NodePaletteMode } from "./palettes";
+import { defaultNodePaletteMode, getNodePaletteColors, NodePaletteMode } from "./palettes";
+import { NodeColours } from "./nodeColours";
 import { VisualFormattingSettingsModel } from "./settings";
 import { alignByInputOrder } from "./layout";
 
@@ -115,12 +114,6 @@ type ZoomState = {
     translateY: number;
 };
 
-type SyncedSelectionState = {
-    key: string;
-    controlStyle: PersistedStyle;
-    targetStyle: PersistedStyle;
-};
-
 type FormatTargetState = {
     key: string;
     label: string;
@@ -142,7 +135,6 @@ type TooltipItem = {
     opacity?: string;
 };
 
-const allNodesFormatKey = "__all_nodes__";
 const noNodeSelectionFormatKey = "__no_node_selection__";
 const defaultLinkOpacity = 45;
 const minZoomScale = 1;
@@ -241,6 +233,7 @@ export class Visual implements IVisual {
     private readonly warning: HTMLDivElement;
     private readonly formattingSettingsService: FormattingSettingsService;
 
+    private readonly nodeColours = new NodeColours();
     private formattingSettings: VisualFormattingSettingsModel;
     private modelValueFormatter: valueFormatter.IValueFormatter;
     private percentageValueFormatter: valueFormatter.IValueFormatter;
@@ -354,20 +347,12 @@ export class Visual implements IVisual {
             );
             this.configureValueFormatters(dataView);
 
-            const nodeStyleMap = parseStyleMap(this.formattingSettings.persistedState.nodeStyleMap.value);
-            const linkStyleMap = parseStyleMap(this.formattingSettings.persistedState.linkStyleMap.value);
+            const colours = this.nodeColours.update(dataView, changes => this.host.persistProperties(changes));
+            this.formattingSettings.defaultNodes.paletteMode.value = colours.mode;
             const nodePositionMap = this.parseNodePositionMap(this.formattingSettings.persistedState.nodePositionMap.value);
-            const nodeGlobalStyle = this.parsePersistedStyle(
-                this.formattingSettings.persistedState.nodeGlobalStyle.value,
-                defaultNodeStyle,
-            );
-            const nodeFormatSyncState = this.parseSelectionSyncState(this.formattingSettings.persistedState.nodeFormatSyncState.value);
-            const linkFormatSyncState = this.parseSelectionSyncState(this.formattingSettings.persistedState.linkFormatSyncState.value);
             const persistedSelectedNodeName = this.formattingSettings.persistedState.selectedNodeName.value.trim();
-            const selectedLinkLabel = this.formattingSettings.persistedState.selectedLinkName.value.trim();
             const hasAssignedFields = Boolean(dataView?.metadata?.columns?.length);
-
-            const styleContext = this.buildAppliedStyleContext(nodeStyleMap, nodeGlobalStyle);
+            const styleContext = this.buildAppliedStyleContext(colours.styles, colours.mode);
             const visualData = buildSankeyData(
                 dataView,
                 this.host.colorPalette,
@@ -380,33 +365,11 @@ export class Visual implements IVisual {
                 visualData,
                 persistedSelectedNodeName,
             );
-            const nodeTarget = this.getNodeFormatTarget(
-                visualData,
-                nodeGlobalStyle,
-                activeNodeTargetName,
-            );
-            const configuredNodeFormatStyle = this.getConfiguredNodeFormatStyle(nodeTarget.style);
-            const displayedNodeFormatStyle = this.getDisplayedFormatStyle(
-                nodeTarget,
-                configuredNodeFormatStyle,
-                nodeFormatSyncState,
-            );
-
-            this.syncPersistedStyles(
-                nodeStyleMap,
-                linkStyleMap,
-                nodeGlobalStyle,
-                nodeFormatSyncState,
-                linkFormatSyncState,
-                nodeTarget,
-                configuredNodeFormatStyle,
-                selectedLinkLabel,
-            );
-
+            const nodeTarget = this.getNodeFormatTarget(visualData, activeNodeTargetName);
             this.formattingSettings.prepareFormattingState({
                 nodeTargetName: nodeTarget.label,
-                nodeTargetStyle: displayedNodeFormatStyle,
-                useThemePalette: this.formattingSettings.defaultNodes.useThemePalette.value,
+                nodeTargetStyle: nodeTarget.style,
+                nodeColourSelector: activeNodeTargetName ? this.nodeColours.selector(activeNodeTargetName) : undefined,
                 showNodeStyleControls: nodeTarget.showStyleControls,
                 showNodeFillControl: nodeTarget.showFillControl,
             });
@@ -434,16 +397,16 @@ export class Visual implements IVisual {
 
     private buildAppliedStyleContext(
         nodeStyleMap: StyleMap,
-        nodeGlobalStyle: PersistedStyle,
+        paletteMode: NodePaletteMode,
     ): AppliedStyleContext {
         const colorPalette = this.host.colorPalette;
 
         return {
-            defaultNodeColor: nodeGlobalStyle.color,
-            defaultNodeOpacity: nodeGlobalStyle.opacity,
-            useThemePalette: this.formattingSettings.defaultNodes.useThemePalette.value,
-            nodePaletteColors: getNodePaletteColors(this.getSelectedPaletteMode()),
-            defaultLinkColor: nodeGlobalStyle.color,
+            defaultNodeColor: defaultNodeStyle.color,
+            defaultNodeOpacity: defaultNodeStyle.opacity,
+            useThemePalette: paletteMode === defaultNodePaletteMode,
+            nodePaletteColors: getNodePaletteColors(paletteMode),
+            defaultLinkColor: defaultNodeStyle.color,
             defaultLinkOpacity,
             inheritLinkColor: true,
             nodeStyles: nodeStyleMap,
@@ -472,183 +435,6 @@ export class Visual implements IVisual {
             format: decimalPlaces === 0 ? "0%" : `0.${"0".repeat(decimalPlaces)}%`,
             precision: decimalPlaces,
             cultureSelector: this.host.locale,
-        });
-    }
-
-    private syncPersistedStyles(
-        currentNodeStyles: StyleMap,
-        currentLinkStyles: StyleMap,
-        nodeGlobalStyle: PersistedStyle,
-        nodeFormatSyncState: SyncedSelectionState | undefined,
-        linkFormatSyncState: SyncedSelectionState | undefined,
-        nodeTarget: FormatTargetState,
-        configuredNodeFormatStyle: PersistedStyle,
-        selectedLinkLabel: string,
-    ): void {
-        const merge: powerbi.VisualObjectInstance[] = [];
-
-        this.syncNodeFormatState(
-            merge,
-            currentNodeStyles,
-            nodeGlobalStyle,
-            nodeFormatSyncState,
-            nodeTarget,
-            configuredNodeFormatStyle,
-        );
-        this.cleanupLegacyLinkState(
-            merge,
-            currentLinkStyles,
-            selectedLinkLabel,
-            linkFormatSyncState,
-        );
-
-        if (merge.length > 0) {
-            this.host.persistProperties({ merge });
-        }
-    }
-
-    private syncNodeFormatState(
-        merge: powerbi.VisualObjectInstance[],
-        currentNodeStyles: StyleMap,
-        nodeGlobalStyle: PersistedStyle,
-        syncState: SyncedSelectionState | undefined,
-        target: FormatTargetState,
-        configuredStyle: PersistedStyle,
-    ): void {
-        if (!target.showStyleControls) {
-            if (
-                !syncState
-                || syncState.key !== target.key
-                || !this.stylesMatch(syncState.controlStyle, configuredStyle)
-                || !this.stylesMatch(syncState.targetStyle, target.style)
-            ) {
-                this.queueNodeFormatSyncState(merge, target.key, configuredStyle, target.style);
-            }
-            return;
-        }
-
-        if (!syncState || syncState.key !== target.key) {
-            this.queueVisibleNodeFormatStyle(merge, configuredStyle, target.style);
-            this.queueNodeFormatSyncState(merge, target.key, configuredStyle, target.style);
-            return;
-        }
-
-        const controlUnchanged = this.stylesMatch(configuredStyle, syncState.controlStyle);
-        const hostCaughtUpToTarget = this.stylesMatch(configuredStyle, syncState.targetStyle);
-
-        if (controlUnchanged) {
-            if (!this.stylesMatch(syncState.targetStyle, target.style)) {
-                this.queueVisibleNodeFormatStyle(merge, configuredStyle, target.style);
-                this.queueNodeFormatSyncState(merge, target.key, configuredStyle, target.style);
-            }
-            return;
-        }
-
-        if (hostCaughtUpToTarget) {
-            this.queueNodeFormatSyncState(merge, target.key, configuredStyle, target.style);
-            return;
-        }
-
-        if (target.key === allNodesFormatKey) {
-            if (!this.stylesMatch(nodeGlobalStyle, configuredStyle)) {
-                merge.push({
-                    objectName: "persistedState",
-                    selector: undefined,
-                    properties: {
-                        nodeGlobalStyle: this.serializePersistedStyle(configuredStyle),
-                    },
-                });
-            }
-
-            this.queueVisibleNodeFormatStyle(merge, configuredStyle, configuredStyle);
-            this.queueNodeFormatSyncState(merge, target.key, configuredStyle, configuredStyle);
-            return;
-        }
-
-        const existingStyle = currentNodeStyles[target.key];
-        if (!existingStyle || !this.stylesMatch(existingStyle, configuredStyle)) {
-            merge.push({
-                objectName: "persistedState",
-                selector: undefined,
-                properties: {
-                    nodeStyleMap: serializeStyleMap({
-                        ...currentNodeStyles,
-                        [target.key]: configuredStyle,
-                    }),
-                },
-            });
-        }
-
-        this.queueVisibleNodeFormatStyle(merge, configuredStyle, configuredStyle);
-        this.queueNodeFormatSyncState(merge, target.key, configuredStyle, configuredStyle);
-    }
-
-    private cleanupLegacyLinkState(
-        merge: powerbi.VisualObjectInstance[],
-        currentLinkStyles: StyleMap,
-        selectedLinkLabel: string,
-        linkFormatSyncState: SyncedSelectionState | undefined,
-    ): void {
-        const properties: Record<string, string> = {};
-
-        if (selectedLinkLabel) {
-            properties.selectedLinkName = "";
-        }
-
-        if (Object.keys(currentLinkStyles).length > 0) {
-            properties.linkStyleMap = "{}";
-        }
-
-        if (linkFormatSyncState) {
-            properties.linkFormatSyncState = "";
-        }
-
-        if (Object.keys(properties).length === 0) {
-            return;
-        }
-        merge.push({
-            objectName: "persistedState",
-            selector: undefined,
-            properties: {
-                ...properties,
-            },
-        });
-    }
-
-    private queueNodeFormatSyncState(
-        merge: powerbi.VisualObjectInstance[],
-        key: string,
-        controlStyle: PersistedStyle,
-        targetStyle: PersistedStyle,
-    ): void {
-        merge.push({
-            objectName: "persistedState",
-            selector: undefined,
-            properties: {
-                nodeFormatSyncState: this.serializeSelectionSyncState({ key, controlStyle, targetStyle }),
-            },
-        });
-    }
-
-    private queueVisibleNodeFormatStyle(
-        merge: powerbi.VisualObjectInstance[],
-        currentStyle: PersistedStyle,
-        nextStyle: PersistedStyle,
-    ): void {
-        if (this.stylesMatch(currentStyle, nextStyle)) {
-            return;
-        }
-
-        merge.push({
-            objectName: "defaultNodes",
-            selector: undefined,
-            properties: {
-                fill: {
-                    solid: {
-                        color: nextStyle.color,
-                    },
-                },
-            },
         });
     }
 
@@ -1509,124 +1295,8 @@ export class Visual implements IVisual {
         return JSON.stringify(normalized);
     }
 
-    private parseSelectionSyncState(jsonValue: string | undefined): SyncedSelectionState | undefined {
-        if (!jsonValue) {
-            return undefined;
-        }
-
-        try {
-            const parsed = JSON.parse(jsonValue) as Partial<SyncedSelectionState> & { style?: Partial<PersistedStyle> };
-            const key = typeof parsed.key === "string" ? parsed.key.trim() : "";
-            const controlStyle = this.parseSyncStyle(parsed.controlStyle ?? parsed.targetStyle ?? parsed.style);
-            const targetStyle = this.parseSyncStyle(parsed.targetStyle ?? parsed.controlStyle ?? parsed.style);
-
-            if (!key || !controlStyle || !targetStyle) {
-                return undefined;
-            }
-
-            return {
-                key,
-                controlStyle,
-                targetStyle,
-            };
-        } catch {
-            return undefined;
-        }
-    }
-
-    private serializeSelectionSyncState(syncState: SyncedSelectionState): string {
-        return JSON.stringify({
-            key: syncState.key,
-            controlStyle: {
-                color: syncState.controlStyle.color,
-                opacity: Math.round(Math.max(0, Math.min(100, syncState.controlStyle.opacity))),
-            },
-            targetStyle: {
-                color: syncState.targetStyle.color,
-                opacity: Math.round(Math.max(0, Math.min(100, syncState.targetStyle.opacity))),
-            },
-        });
-    }
-
-    private parseSyncStyle(style: Partial<PersistedStyle> | undefined): PersistedStyle | undefined {
-        const color = typeof style?.color === "string" ? style.color.trim() : "";
-        const opacity = typeof style?.opacity === "number"
-            ? Math.round(Math.max(0, Math.min(100, style.opacity)))
-            : undefined;
-
-        if (!color || opacity === undefined) {
-            return undefined;
-        }
-
-        return { color, opacity };
-    }
-
     private toPersistedStyle(color: string, opacity: number): PersistedStyle {
-        return {
-            color,
-            opacity: Math.round(Math.max(0, Math.min(1, opacity)) * 100),
-        };
-    }
-
-    private parsePersistedStyle(jsonValue: string | undefined, fallback: PersistedStyle): PersistedStyle {
-        if (!jsonValue) {
-            return fallback;
-        }
-
-        try {
-            const parsed = JSON.parse(jsonValue) as Partial<PersistedStyle>;
-            const color = typeof parsed.color === "string" && parsed.color.trim().length > 0
-                ? parsed.color.trim()
-                : fallback.color;
-            const opacity = typeof parsed.opacity === "number" && Number.isFinite(parsed.opacity)
-                ? Math.round(Math.max(0, Math.min(100, parsed.opacity)))
-                : fallback.opacity;
-
-            return { color, opacity };
-        } catch {
-            return fallback;
-        }
-    }
-
-    private serializePersistedStyle(style: PersistedStyle): string {
-        return JSON.stringify({
-            color: style.color,
-            opacity: Math.round(Math.max(0, Math.min(100, style.opacity))),
-        });
-    }
-
-    private getConfiguredNodeFormatStyle(targetStyle: PersistedStyle): PersistedStyle {
-        return {
-            color: this.formattingSettings.defaultNodes.fill.value.value,
-            opacity: targetStyle.opacity,
-        };
-    }
-
-    private getSelectedPaletteMode(): NodePaletteMode {
-        const selectedPaletteMode = this.formattingSettings.defaultNodes.paletteMode.value;
-        return typeof selectedPaletteMode === "string" && isNodePaletteMode(selectedPaletteMode)
-            ? selectedPaletteMode
-            : defaultNodePaletteMode;
-    }
-
-    private getDisplayedFormatStyle(
-        target: FormatTargetState,
-        configuredStyle: PersistedStyle,
-        syncState: SyncedSelectionState | undefined,
-    ): PersistedStyle {
-        if (!target.showStyleControls) {
-            return target.style;
-        }
-
-        if (!syncState || syncState.key !== target.key) {
-            return target.style;
-        }
-
-        if (!this.stylesMatch(configuredStyle, syncState.controlStyle)) {
-            return configuredStyle;
-        }
-
-        return target.style;
+        return { color, opacity: Math.round(Math.max(0, Math.min(1, opacity)) * 100) };
     }
 
     private getActiveNodeTargetName(
@@ -1665,7 +1335,6 @@ export class Visual implements IVisual {
 
     private getNodeFormatTarget(
         visualData: SankeyVisualData,
-        nodeGlobalStyle: PersistedStyle,
         selectedNodeName?: string,
     ): FormatTargetState {
         if (selectedNodeName) {
@@ -1681,33 +1350,10 @@ export class Visual implements IVisual {
             }
         }
 
-        if (
-            !this.formattingSettings.defaultNodes.useThemePalette.value
-            && this.getSelectedPaletteMode() === defaultNodePaletteMode
-        ) {
-            return {
-                key: allNodesFormatKey,
-                label: "All nodes",
-                style: nodeGlobalStyle,
-                showStyleControls: true,
-                showFillControl: true,
-            };
-        }
-
-        if (!this.formattingSettings.defaultNodes.useThemePalette.value) {
-            return {
-                key: noNodeSelectionFormatKey,
-                label: "All nodes palette",
-                style: nodeGlobalStyle,
-                showStyleControls: false,
-                showFillControl: false,
-            };
-        }
-
         return {
             key: noNodeSelectionFormatKey,
             label: "Select a node to override",
-            style: nodeGlobalStyle,
+            style: defaultNodeStyle,
             showStyleControls: false,
             showFillControl: false,
         };
@@ -2024,10 +1670,6 @@ export class Visual implements IVisual {
         void this.selectionManager.clear();
     }
 
-    private stylesMatch(left: PersistedStyle, right: PersistedStyle): boolean {
-        return left.color === right.color && left.opacity === right.opacity;
-    }
-
     private addPersistedStateResetDescriptors(formattingModel: powerbi.visuals.FormattingModel): void {
         const defaultNodesCard = formattingModel.cards.find(
             (card: powerbi.visuals.FormattingCard | powerbi.visuals.FormattingCardPlaceholder): card is powerbi.visuals.FormattingCard =>
@@ -2041,6 +1683,7 @@ export class Visual implements IVisual {
         defaultNodesCard.revertToDefaultDescriptors = [
             ...(defaultNodesCard.revertToDefaultDescriptors || []),
             ...this.getPersistedStateResetDescriptors(),
+            ...this.nodeColours.resetDescriptors(),
         ];
     }
 
@@ -2048,6 +1691,7 @@ export class Visual implements IVisual {
         return [
             "selectedNodeName",
             "selectedLinkName",
+            "paletteState",
             "nodeStyleMap",
             "linkStyleMap",
             "nodePositionMap",

@@ -61,3 +61,21 @@ function dataView(rows, options = {}) {
 }
 
 module.exports = { styles, createHost, dataView };
+
+// Apply the public host persistence contract, including selector-scoped instances.
+function applyProperties(objects, changes) {
+    for (const item of changes.merge || []) {
+        const object = objects[item.objectName] ||= {};
+        const target = item.selector?.id === undefined ? object
+            : (object.$instances ||= {})[item.selector.id] ||= {};
+        Object.assign(target, item.properties);
+    }
+    for (const item of changes.remove || []) {
+        const object = objects[item.objectName];
+        if (!object) continue;
+        if (item.selector?.id !== undefined) delete object.$instances?.[item.selector.id];
+        else for (const key of Object.keys(item.properties)) delete object[key];
+    }
+}
+
+module.exports.applyProperties = applyProperties;

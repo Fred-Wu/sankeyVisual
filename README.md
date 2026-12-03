@@ -37,6 +37,8 @@ Zero, negative, and invalid values are skipped. Blank stage values omit their ad
 
 Use the Format pane to adjust node width and spacing, show or hide node and connection labels, change colours and palettes, and display values as percentages.
 
+Choose a **Palette** under **Node Format**, or select a node and change its **Colour** to customise that node and its outgoing connections. Changing the palette resets all individual colour overrides.
+
 Values otherwise follow the measure's Power BI format, such as currency or decimal places.
 
 ## Explore your flows
@@ -48,6 +50,12 @@ Values otherwise follow the measure's Power BI format, such as currency or decim
 
 For large datasets, the visual uses up to 30,000 rows and displays at most 1,000 aggregated connections. A warning appears when connections are omitted from the display.
 
+## Development Note
+
+This visual was developed with assistance from GPT models using OpenAI's Codex. The overall feature design and logic decisions are mine; GPT models were used to generate and iterate on the implementation.
+
 ## Support
 
 Report issues or request features on [GitHub Issues](https://github.com/Fred-Wu/sankeyVisual/issues).
+
+For development setup, testing and pull requests, see [Contributing](CONTRIBUTING.md).

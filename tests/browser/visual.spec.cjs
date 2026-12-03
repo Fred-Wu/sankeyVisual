@@ -101,20 +101,20 @@ test('HTML-like category text is displayed safely without creating DOM elements'
     expect(await page.evaluate(() => window.injected)).toBeUndefined();
 });
 
-test('theme, custom palette, single colour and stored overrides render correctly', async ({ page }) => {
+test('report and D3 palettes render with migrated node overrides', async ({ page }) => {
     await mount(page);
     await expect(node(page, 'East')).toHaveAttribute('fill', '#4e79a7');
-    await page.evaluate(() => window.app.render({ objects: { defaultNodes: { useThemePalette: false, paletteMode: 'okabeIto' } } }));
-    await expect(node(page, 'East')).toHaveAttribute('fill', '#0072B2');
-    await expect(node(page, 'Online')).toHaveAttribute('fill', '#E69F00');
-    await page.evaluate(() => window.app.render({ objects: {
+    await page.evaluate(() => window.app.render({ objects: { defaultNodes: { useThemePalette: false, paletteMode: 'category10' } } }));
+    await expect(node(page, 'East')).toHaveAttribute('fill', '#1f77b4');
+    await expect(node(page, 'Online')).toHaveAttribute('fill', '#ff7f0e');
+    await mount(page, { objects: {
         defaultNodes: { useThemePalette: false, paletteMode: 'singleColor' },
         persistedState: { nodeGlobalStyle: JSON.stringify({ color: '#123456', opacity: 60 }),
             nodeStyleMap: JSON.stringify({ 'East (L1)': { color: '#abcdef', opacity: 30 } }) },
-    } }));
+    } });
     await expect(node(page, 'East')).toHaveAttribute('fill', '#abcdef');
     await expect(node(page, 'East')).toHaveAttribute('fill-opacity', '0.3');
-    await expect(node(page, 'Online')).toHaveAttribute('fill', '#123456');
+    await expect(node(page, 'Online')).toHaveAttribute('fill', '#4e79a7');
     await expect(page.locator('.sankey-link').first()).toHaveAttribute('stroke', '#abcdef');
 });
 
@@ -291,37 +291,31 @@ test('format pane edits persist selected-node colours without changing other nod
     const nodeCard = model.cards.find(card => card.displayName === 'Node Format');
     expect(nodeCard.revertToDefaultDescriptors.some(item => item.propertyName === 'nodePositionMap')).toBe(true);
     await page.evaluate(() => {
-        const objects = window.app.objects;
-        objects.defaultNodes = { ...objects.defaultNodes, fill: { solid: { color: '#ff8800' } } };
-        window.app.render({ objects });
+        window.app.editColour('#ff8800');
         window.app.flush();
     });
     await expect(node(page, 'East')).toHaveAttribute('fill', '#ff8800');
     await expect(node(page, 'West')).toHaveAttribute('fill', '#4e79a7');
     const objects = await page.evaluate(() => window.app.objects);
-    expect(JSON.parse(objects.persistedState.nodeStyleMap)['East (L1)'].color).toBe('#ff8800');
+    expect(objects.defaultNodes.$instances['[0,"East (L1)"]'].fill.solid.color).toBe('#ff8800');
 });
 
-test('global colour edits persist and obsolete link settings are cleaned up', async ({ page }) => {
+test('legacy link settings are cleaned up without applying the old shared colour', async ({ page }) => {
     await mount(page, { objects: {
-        defaultNodes: { useThemePalette: false },
+        defaultNodes: { useThemePalette: false, fill: { solid: { color: '#225588' } } },
         persistedState: { selectedLinkName: 'old', linkStyleMap: JSON.stringify({ old: { color: '#fff', opacity: 50 } }),
             linkFormatSyncState: JSON.stringify({ key: 'old', controlStyle: { color: '#fff', opacity: 50 }, targetStyle: { color: '#fff', opacity: 50 } }) },
     } });
     await page.evaluate(() => {
         window.app.flush();
-        const objects = window.app.objects;
-        objects.defaultNodes.fill = { solid: { color: '#225588' } };
-        window.app.render({ objects });
-        window.app.flush();
     });
-    await expect(node(page, 'East')).toHaveAttribute('fill', '#225588');
-    await expect(node(page, 'West')).toHaveAttribute('fill', '#225588');
+    await expect(node(page, 'East')).toHaveAttribute('fill', '#4e79a7');
+    await expect(node(page, 'West')).toHaveAttribute('fill', '#4e79a7');
     const state = await page.evaluate(() => window.app.objects.persistedState);
     expect(state.selectedLinkName).toBe('');
     expect(state.linkStyleMap).toBe('{}');
     expect(state.linkFormatSyncState).toBe('');
-    expect(JSON.parse(state.nodeGlobalStyle).color).toBe('#225588');
+    expect(JSON.parse(state.paletteState).mode).toBe('reportPalette');
 });
 
 test('corrupt persisted formatting and obsolete selected nodes recover safely', async ({ page }) => {
@@ -330,7 +324,7 @@ test('corrupt persisted formatting and obsolete selected nodes recover safely', 
     } } });
     await expect(node(page, 'East')).toHaveAttribute('fill', '#4e79a7');
     await page.evaluate(() => window.app.flush());
-    expect(JSON.stringify(await page.evaluate(() => window.app.visual.getFormattingModel()))).toContain('All nodes');
+    expect(JSON.stringify(await page.evaluate(() => window.app.visual.getFormattingModel()))).toContain('Select a node to override');
 });
 
 test('rendering failures are reported to the host', async ({ page }) => {
@@ -381,7 +375,7 @@ test('dragging at a zoomed scale clamps nodes to graph bounds', async ({ page })
 test('hover colour handling accepts short hex, RGB and named colours', async ({ page }) => {
     for (const [colour, expected] of [['#123', 'rgb(84, 96, 108)'], ['rgb(10, 20, 30)', 'rgb(79, 86, 93)'], ['red', 'red']]) {
         await mount(page, { rows: [['A', 'B', 1]], objects: {
-            defaultNodes: { useThemePalette: false }, persistedState: { nodeGlobalStyle: JSON.stringify({ color: colour, opacity: 90 }) },
+            persistedState: { nodeStyleMap: JSON.stringify({ 'A (L1)': { color: colour, opacity: 90 } }) },
         } });
         await page.locator('.sankey-link').focus();
         await expect(page.locator('.sankey-link')).toHaveAttribute('stroke', expected);

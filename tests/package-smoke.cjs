@@ -13,6 +13,11 @@ async function main() {
     const resource = JSON.parse(await zip.file(`resources/${config.visual.guid}.pbiviz.json`).async('string'));
     assert.equal(resource.visual.version, config.visual.version);
     assert.deepEqual(resource.capabilities, JSON.parse(fs.readFileSync('capabilities.json', 'utf8')));
+    for (const notice of ['Copyright 2010-2026 Mike Bostock',
+        'Copyright 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State University',
+        'TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION']) {
+        assert.ok(resource.content.js.includes(notice), `Packaged palette licence missing: ${notice}`);
+    }
     const browser = await chromium.launch();
     try {
         const page = await browser.newPage();

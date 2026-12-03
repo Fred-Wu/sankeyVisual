@@ -219,23 +219,28 @@ test('persisted style parsing rejects malformed entries and serialisation is sta
 });
 
 test('palettes accept only declared names and return independent colour arrays', async ({ page }) => {
+    const d3 = await import('d3');
     const result = await page.evaluate(() => {
         const api = window.sankeyTest;
         const names = Object.keys(api.nodePaletteColors);
         const original = api.getNodePaletteColors('tableau');
         original[0] = 'changed';
         return {
-            valid: ['singleColor', ...names].map(api.isNodePaletteMode),
+            valid: ['reportPalette', ...names].map(api.isNodePaletteMode),
             invalid: [undefined, '', 'unknown', 'toString', '__proto__'].map(api.isNodePaletteMode),
             palettes: names.map(name => api.getNodePaletteColors(name)),
-            single: api.getNodePaletteColors('singleColor'),
+            names,
+            report: api.getNodePaletteColors('reportPalette'),
         };
     });
     expect(result.valid.every(Boolean)).toBe(true);
     expect(result.invalid.every(value => !value)).toBe(true);
-    expect(result.single).toBeUndefined();
+    expect(result.report).toBeUndefined();
+    expect(result.names).toEqual(['category10', 'observable10', 'tableau', 'dark2', 'set2', 'paired']);
+    expect(result.palettes).toEqual([d3.schemeCategory10, d3.schemeObservable10, d3.schemeTableau10,
+        d3.schemeDark2, d3.schemeSet2, d3.schemePaired]);
     for (const palette of result.palettes) {
-        expect(palette).toHaveLength(8);
+        expect(palette.length).toBeGreaterThan(0);
         for (const colour of palette) expect(colour).toMatch(/^#[0-9a-f]{6}$/i);
     }
 });

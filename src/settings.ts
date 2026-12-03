@@ -182,15 +182,9 @@ class NodeFormatCardSettings extends Card {
         value: "All nodes",
     });
 
-    useThemePalette = new ToggleSwitch({
-        name: "useThemePalette",
-        displayName: "Use report palette",
-        value: true,
-    });
-
     fill = new ColorPicker({
         name: "fill",
-        displayName: "Color",
+        displayName: "Colour",
         value: { value: "#4e79a7" },
     });
 
@@ -198,23 +192,22 @@ class NodeFormatCardSettings extends Card {
         name: "paletteMode",
         displayName: "Palette",
         value: defaultNodePaletteMode,
-        visible: false,
     });
 
     name: string = "defaultNodes";
     displayName: string = "Node Format";
-    slices: Slice[] = [this.targetName, this.useThemePalette, this.paletteMode, this.fill];
+    slices: Slice[] = [this.targetName, this.paletteMode, this.fill];
 
     sync(
         targetName: string,
         style: { color: string; opacity: number },
-        useThemePalette: boolean,
+        selector: powerbi.data.Selector | undefined,
         showStyleControls: boolean,
         showFillControl: boolean,
     ): void {
         this.targetName.value = targetName;
         this.fill.value = { value: style.color };
-        this.paletteMode.visible = !useThemePalette;
+        this.fill.selector = selector;
         this.fill.visible = showStyleControls && showFillControl;
     }
 }
@@ -311,7 +304,7 @@ export class VisualFormattingSettingsModel extends Model {
     prepareFormattingState(options: {
         nodeTargetName: string;
         nodeTargetStyle: { color: string; opacity: number };
-        useThemePalette: boolean;
+        nodeColourSelector: powerbi.data.Selector | undefined;
         showNodeStyleControls: boolean;
         showNodeFillControl: boolean;
     }): void {
@@ -319,7 +312,7 @@ export class VisualFormattingSettingsModel extends Model {
         this.defaultNodes.sync(
             options.nodeTargetName,
             options.nodeTargetStyle,
-            options.useThemePalette,
+            options.nodeColourSelector,
             options.showNodeStyleControls,
             options.showNodeFillControl,
         );
