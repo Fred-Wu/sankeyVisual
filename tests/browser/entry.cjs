@@ -25,6 +25,8 @@ function mount(options = {}) {
         ['East', 'Online', 'A', 80], ['East', 'Online', 'B', 40], ['West', 'Retail', 'B', 20],
     ], options);
     let viewport = options.viewport || { width: 900, height: 600 };
+    // Power BI ViewMode: View = 0, Edit = 1, InFocusEdit = 2.
+    let viewMode = Object.hasOwn(options, 'viewMode') ? options.viewMode : 1;
     let applied = 0;
     const app = {
         visual, host, records, restoreSelection,
@@ -33,7 +35,9 @@ function mount(options = {}) {
             if (update.noFields) view = undefined;
             if (update.objects && view) view.metadata.objects = update.objects;
             viewport = update.viewport || viewport;
-            visual.update({ dataViews: view ? [view] : [], viewport, type: 2 });
+            if (Object.hasOwn(update, 'viewMode')) viewMode = update.viewMode;
+            visual.update({ dataViews: view ? [view] : [], viewport, type: update.type ?? 2, viewMode,
+                editMode: update.editMode ?? options.editMode });
         },
         // Simulate Power BI applying persisted properties on a later update, not synchronously.
         flush() {

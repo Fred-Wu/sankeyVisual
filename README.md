@@ -47,7 +47,7 @@ Values otherwise follow the measure's Power BI format, such as currency or decim
 
 - **Select:** Click a node or connection to filter other visuals. Hold Ctrl/Cmd to select more than one; click empty space to clear.
 - **Inspect:** Hover over a node or connection to see its tooltip. Right-click for the Power BI context menu.
-- **Arrange:** Drag nodes to reposition them. Positions are saved with the report.
+- **Arrange:** Drag nodes to reposition them. Positions are saved when editing the report. In reading mode, dragging is temporary and resets on the next visual update.
 - **Keyboard:** Use Tab to enter or leave the diagram. Within it, use arrow keys to move between nodes and connections, Home/End to reach the first/last item, Enter/Space to select, and Shift+F10 for the context menu.
 
 For large datasets, the visual uses up to 30,000 rows and displays at most 1,000 aggregated connections. Completeness warnings remain visible when rows or connections are omitted. If the stage columns or nodes cannot fit, increase the visual size or filter the data. Up to 2,000 node colour overrides can be saved; reset Node Format to free that capacity.

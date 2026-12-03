@@ -138,7 +138,7 @@ test('malformed settings, early formatting and host rejections recover without u
     expect(result.html).not.toMatch(/NaN|Infinity/);
 });
 
-test('saved palette state restores on bookmarks and read-only updates never persist migration', async ({ page }) => {
+test('saved palette state restores on bookmarks and non-interactive updates never persist migration', async ({ page }) => {
     const result = await page.evaluate(() => {
         const api = window.sankeyTest;
         const app = api.mount(); app.flush();

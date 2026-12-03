@@ -189,7 +189,7 @@ test('context menus work by mouse and keyboard for nodes, links and background',
     expect(menus[4].key).toBeUndefined();
 });
 
-test('read-only host disables selection, node dragging and zoom', async ({ page }) => {
+test('non-interactive host disables selection, node dragging and zoom', async ({ page }) => {
     await mount(page, { allowInteractions: false });
     const before = await geometry(page);
     await node(page, 'East').click();

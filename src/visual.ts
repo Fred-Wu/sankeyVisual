@@ -227,6 +227,7 @@ function clampNodeToBounds(node: GraphNode, bounds: DragBounds): void {
 export class Visual implements IVisual {
     private readonly host: IVisualHost;
     private readonly allowInteractions: boolean;
+    private canPersistFormatting = false;
     private readonly events: IVisualEventService;
     private readonly selectionManager: ISelectionManager;
     private readonly root: HTMLDivElement;
@@ -384,6 +385,10 @@ export class Visual implements IVisual {
 
     public update(options: VisualUpdateOptions): void {
         if (this.destroyed) return;
+        // Interaction permission also applies to report readers. Only an explicit
+        // editing view permits writes; missing or unknown modes remain read-only.
+        this.canPersistFormatting = this.allowInteractions
+            && (options.viewMode === powerbi.ViewMode.Edit || options.viewMode === powerbi.ViewMode.InFocusEdit);
         this.cancelGesture?.();
         this.events.renderingStarted(options);
 
@@ -397,13 +402,13 @@ export class Visual implements IVisual {
             this.configureValueFormatters(dataView);
 
             const colours = this.nodeColours.update(dataView, changes => {
-                if (this.allowInteractions) this.persistProperties(changes);
+                this.persistProperties(changes);
             });
             this.formattingSettings.defaultNodes.paletteMode.value = colours.mode;
             const nodePositionMap = this.parseNodePositionMap(this.formattingSettings.persistedState.nodePositionMap.value);
             const storedPositions = this.formattingSettings.persistedState.nodePositionMap.value;
             const normalisedPositions = this.serializeNodePositionMap(nodePositionMap);
-            if (storedPositions && storedPositions !== normalisedPositions && this.allowInteractions) {
+            if (storedPositions && storedPositions !== normalisedPositions) {
                 this.persistProperties({ merge: [{ objectName: "persistedState", selector: undefined,
                     properties: { nodePositionMap: normalisedPositions } }] });
             }
@@ -1614,6 +1619,7 @@ export class Visual implements IVisual {
     }
 
     private persistProperties(changes: powerbi.VisualObjectInstancesToPersist): void {
+        if (!this.canPersistFormatting || this.destroyed) return;
         this.callHost(() => this.host.persistProperties(changes), "Power BI could not save formatting. Please try again.");
     }
 
