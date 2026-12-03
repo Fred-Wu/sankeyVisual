@@ -5,5 +5,6 @@ coverage/
 playwright-report/
 test-results/
 .vscode/
+AGENTS.md
 webpack.statistics*.html
 npm-debug.log*

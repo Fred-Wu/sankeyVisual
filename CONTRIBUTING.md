@@ -24,9 +24,11 @@ Keep changes focused and include a regression test for a bug fix. Run `npm run c
 
 Every code change, including tests, dependencies and workflows, needs a version increase. Run `npm run version:bump` before committing to update all version fields together (for example, `0.0.1.0` to `0.0.1.1`). Documentation-only changes do not need a bump. CI checks the increase against the pull request base or the previous pushed commit.
 
+While preparing the initial baseline, keep version `0.0.1.0`. The version-increase requirement starts once the `v0.0.1.0` release tag is created.
+
 ## Release
 
-The Release workflow runs the full CI checks and publishes a development build when code is pushed to `main`. The GitHub pre-release named **Sankey Flow Development Build** contains the `.pbiviz` and its SHA-256 checksum.
+The Release workflow runs the full CI checks and publishes a development build when code is pushed to `main`. The GitHub pre-release named **Sankey Visual Development Build** contains `sankey-visual-<version>.pbiviz` and its SHA-256 checksum. Numbered releases use the same filename format.
 
 To publish a numbered GitHub release, push a `v*` tag that matches the package version, for example `v0.0.1.0`. The tagged commit must belong to `main`, and all CI checks must pass. Running **Release** manually from the Actions page rebuilds the development release from `main`. AppSource submission is separate.
 

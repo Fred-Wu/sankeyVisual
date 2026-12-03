@@ -55,7 +55,9 @@ function main() {
         // Establish the requested development baseline once, when this policy is introduced.
         const introducingPolicy = !git(['ls-tree', '--name-only', base, '--', 'scripts/version.cjs']);
         const initialReset = introducingPolicy && previous === '1.0.0.0' && version === '0.0.1.0';
-        if (!initialReset && (compare(version, previous) < 0 || (codeChanged && compare(version, previous) === 0))) {
+        const preparingBaseline = previous === '0.0.1.0' && version === '0.0.1.0'
+            && !git(['tag', '--list', 'v0.0.1.0']);
+        if (!initialReset && !preparingBaseline && (compare(version, previous) < 0 || (codeChanged && compare(version, previous) === 0))) {
             throw new Error(`Code changes require a version newer than ${previous}. Run npm run version:bump.`);
         }
     }

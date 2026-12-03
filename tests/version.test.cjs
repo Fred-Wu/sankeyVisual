@@ -28,11 +28,12 @@ function fixture(t, version = '0.0.1.0', policy = true) {
     git('config', 'core.autocrlf', 'false');
     git('add', '.');
     git('-c', 'user.name=Version test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'baseline');
+    if (version === '0.0.1.0') git('tag', 'v0.0.1.0');
     const base = git('rev-parse', 'HEAD');
     const run = (...args) => spawnSync(process.execPath, [path.resolve('scripts/version.cjs'), ...args], {
         cwd: directory, encoding: 'utf8', env: { ...process.env, VERSION_BASE: base },
     });
-    return { directory, write, setVersion, run };
+    return { directory, write, setVersion, run, git };
 }
 
 test('version comparison is numeric and requires four components', () => {
@@ -72,4 +73,13 @@ test('baseline reset is allowed only when introducing the version policy', t => 
     const existing = fixture(t, '1.0.0.0');
     existing.setVersion('0.0.1.0');
     assert.equal(existing.run('check').status, 1);
+});
+
+test('baseline preparation keeps 0.0.1.0 until the first numbered release tag exists', t => {
+    const f = fixture(t);
+    f.git('tag', '--delete', 'v0.0.1.0');
+    fs.writeFileSync(path.join(f.directory, 'visual.ts'), 'baseline preparation');
+    assert.equal(f.run('check').status, 0);
+    f.git('tag', 'v0.0.1.0');
+    assert.equal(f.run('check').status, 1);
 });

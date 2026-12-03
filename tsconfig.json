@@ -5,8 +5,10 @@
         "experimentalDecorators": true,
         "target": "es2022",
         "sourceMap": true,
+        "rootDir": "./",
         "outDir": "./.tmp/build/",
-        "moduleResolution": "node",
+        "module": "esnext",
+        "moduleResolution": "bundler",
         "declaration": true,
         "lib": [
             "es2022",
