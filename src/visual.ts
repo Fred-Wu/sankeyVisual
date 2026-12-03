@@ -240,6 +240,8 @@ export class Visual implements IVisual {
     private suppressClickSelection: boolean = false;
     private hoveredLinkKey?: string;
     private focusedNodeId?: string;
+    private selectedRowKeys = new Set<string>();
+    private refreshSelection?: () => void;
     private pendingSelectedNodeName?: string;
     private pendingClearSelection: boolean = false;
     private currentViewport?: IViewport;
@@ -255,6 +257,7 @@ export class Visual implements IVisual {
         this.allowInteractions = this.host.hostCapabilities?.allowInteractions !== false;
         this.events = options.host.eventService;
         this.selectionManager = this.host.createSelectionManager();
+        this.selectionManager.registerOnSelectCallback(() => this.syncSelection());
         this.formattingSettingsService = new FormattingSettingsService();
         this.modelValueFormatter = valueFormatter.create({
             cultureSelector: this.host.locale,
@@ -374,6 +377,10 @@ export class Visual implements IVisual {
                 showNodeFillControl: nodeTarget.showFillControl,
             });
 
+            const focusKey = this.svg.contains(document.activeElement)
+                ? document.activeElement?.getAttribute("data-focus-key") : undefined;
+            this.refreshSelection = undefined;
+            this.syncSelection();
             this.render(
                 options.viewport,
                 visualData,
@@ -381,6 +388,11 @@ export class Visual implements IVisual {
                 hasAssignedFields,
                 activeNodeTargetName,
             );
+            if (focusKey) {
+                const target = Array.from(this.svg.querySelectorAll<SVGGraphicsElement>("[data-focus-key]"))
+                    .find(element => element.getAttribute("data-focus-key") === focusKey);
+                (target ?? this.svg).focus({ preventScroll: true });
+            }
 
             this.events.renderingFinished(options);
         } catch (error) {
@@ -461,6 +473,7 @@ export class Visual implements IVisual {
             viewBox: `0 0 ${viewport.width} ${viewport.height}`,
             role: "img",
             "aria-label": "Sankey diagram",
+            tabindex: -1,
         });
         this.normalizeZoomState(viewport);
         this.applyGraphViewportTransform();
@@ -551,17 +564,22 @@ export class Visual implements IVisual {
         const nodeElements: Array<{ node: GraphNode; outline: SVGRectElement; rect: SVGRectElement; label?: SVGTextElement }> = [];
 
         const refreshGraph = (): void => {
+            const hasSelection = this.selectedRowKeys.size > 0;
             linkElements.forEach(({ link, path, label }) => {
                 const isHovered = this.hoveredLinkKey === link.key;
+                const isSelected = this.isDataPointSelected(link.selectionIds);
                 setAttributes(path, {
                     d: linkPathGenerator(link) || "",
                     stroke: isHovered ? this.getHoveredLinkColor(link.color) : link.color,
-                    "stroke-opacity": this.host.colorPalette.isHighContrast
+                    "stroke-opacity": hasSelection && !isSelected
+                        ? 0.2
+                        : this.host.colorPalette.isHighContrast || isSelected
                         ? 1
                         : isHovered
                             ? Math.min(0.92, Math.max(link.opacity, 0.72))
                             : link.opacity,
                     "stroke-width": Math.max(1, link.width || 1),
+                    "aria-pressed": String(isSelected),
                 });
 
                 if (label) {
@@ -574,7 +592,7 @@ export class Visual implements IVisual {
                 const x1 = node.x1 || 0;
                 const y0 = node.y0 || 0;
                 const y1 = node.y1 || 0;
-                const isSelected = selectedNodeName === node.id;
+                const isSelected = this.isDataPointSelected(node.selectionIds);
                 const isFocused = this.focusedNodeId === node.id;
 
                 setAttributes(outline, {
@@ -603,6 +621,7 @@ export class Visual implements IVisual {
                         ? this.host.colorPalette.foreground.value
                         : "rgba(15, 23, 42, 0.18)",
                     "stroke-width": 1,
+                    "aria-pressed": String(isSelected),
                 });
 
                 if (label) {
@@ -623,6 +642,7 @@ export class Visual implements IVisual {
                 focusable: "true",
                 role: this.allowInteractions ? "button" : "img",
                 "aria-label": this.getLinkAriaLabel(link),
+                "data-focus-key": JSON.stringify(["link", link.key]),
             });
 
             const activateLink = (multiSelect: boolean): void => {
@@ -707,8 +727,6 @@ export class Visual implements IVisual {
         });
 
         sankeyGraph.nodes.forEach((node: GraphNode) => {
-            const isSelected = selectedNodeName === node.id;
-
             const outline = createSvgElement("rect");
             outline.classList.add("sankey-node-outline");
             selectionGroup.appendChild(outline);
@@ -723,10 +741,13 @@ export class Visual implements IVisual {
                 focusable: "true",
                 role: this.allowInteractions ? "button" : "img",
                 "aria-label": this.getNodeAriaLabel(node),
+                "data-focus-key": JSON.stringify(["node", node.id]),
             });
 
             const activateNode = (multiSelect: boolean): void => {
-                if (isSelected && !multiSelect) {
+                if (selectedNodeName === node.id && !multiSelect
+                    && this.selectedRowKeys.size === node.selectionIds.length
+                    && node.selectionIds.every(id => this.selectedRowKeys.has(id.getKey()))) {
                     this.clearSelection();
                     return;
                 }
@@ -823,6 +844,7 @@ export class Visual implements IVisual {
             nodeElements.push({ node, outline, rect, label });
         });
 
+        this.refreshSelection = refreshGraph;
         refreshGraph();
     }
 
@@ -927,6 +949,7 @@ export class Visual implements IVisual {
 
         const startClientX = event.clientX;
         const startClientY = event.clientY;
+        const startSvgPoint = this.getSvgPointFromClient(startClientX, startClientY);
         const startTranslateX = this.zoomState.translateX;
         const startTranslateY = this.zoomState.translateY;
         let moved = false;
@@ -943,8 +966,9 @@ export class Visual implements IVisual {
             }
 
             moved = true;
-            this.zoomState.translateX = startTranslateX + deltaX;
-            this.zoomState.translateY = startTranslateY + deltaY;
+            const point = this.getSvgPointFromClient(moveEvent.clientX, moveEvent.clientY);
+            this.zoomState.translateX = startTranslateX + point.x - startSvgPoint.x;
+            this.zoomState.translateY = startTranslateY + point.y - startSvgPoint.y;
             this.normalizeZoomState(this.currentViewport!);
             this.applyGraphViewportTransform();
         };
@@ -979,6 +1003,10 @@ export class Visual implements IVisual {
     }
 
     private getSvgPointFromClient(clientX: number, clientY: number): Point {
+        const transform = this.svg.getScreenCTM();
+        if (transform && (transform.a * transform.d - transform.b * transform.c) !== 0) {
+            return new DOMPoint(clientX, clientY).matrixTransform(transform.inverse());
+        }
         const svgBounds = this.svg.getBoundingClientRect();
         return {
             x: clientX - svgBounds.left,
@@ -1619,7 +1647,17 @@ export class Visual implements IVisual {
             return;
         }
 
-        void this.selectionManager.select(selectionIds, multiSelect);
+        void this.selectionManager.select(selectionIds, multiSelect).then(() => this.syncSelection());
+    }
+
+    private syncSelection(): void {
+        const selectionIds = this.selectionManager.getSelectionIds() as ISelectionId[];
+        this.selectedRowKeys = new Set(selectionIds.map(id => id.getKey()));
+        this.refreshSelection?.();
+    }
+
+    private isDataPointSelected(selectionIds: ISelectionId[]): boolean {
+        return selectionIds.some(id => this.selectedRowKeys.has(id.getKey()));
     }
 
     private persistSelectedNodeName(nodeId?: string): void {
@@ -1667,7 +1705,7 @@ export class Visual implements IVisual {
         }
 
         this.persistSelectedNodeName(undefined);
-        void this.selectionManager.clear();
+        void this.selectionManager.clear().then(() => this.syncSelection());
     }
 
     private addPersistedStateResetDescriptors(formattingModel: powerbi.visuals.FormattingModel): void {

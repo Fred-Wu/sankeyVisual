@@ -1,11 +1,11 @@
-# Sankey Flow
+# Sankey Visual
 
 A custom Power BI visual for showing how values flow between categories. The width of each connection represents its value, making it easy to compare flows such as spending, customer journeys, or process stages.
 
 ## Get started
 
 1. Import the `.pbiviz` file into your Power BI report.
-2. Add **Sankey Flow** to the report canvas.
+2. Add **Sankey Visual** to the report canvas.
 3. Add your category fields to **Source->Target Pair(s)** and a numeric measure to **Values**.
 
 ## Prepare your data

@@ -12,6 +12,7 @@ async function main() {
     const zip = await JSZip.loadAsync(fs.readFileSync(filename));
     const resource = JSON.parse(await zip.file(`resources/${config.visual.guid}.pbiviz.json`).async('string'));
     assert.equal(resource.visual.version, config.visual.version);
+    assert.equal(resource.visual.displayName, 'Sankey Visual');
     assert.deepEqual(resource.capabilities, JSON.parse(fs.readFileSync('capabilities.json', 'utf8')));
     for (const notice of ['Copyright 2010-2026 Mike Bostock',
         'Copyright 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State University',

@@ -7,6 +7,31 @@ const styles = {
 
 function createHost(options = {}) {
     const records = { selections: [], persisted: [], tooltips: [], menus: [], events: [] };
+    let selectedIds = [];
+    let selectionCallback;
+    const selectionManager = {
+        select: async (ids, multi) => {
+            records.selections.push({ keys: ids.map(id => id.getKey()), multi });
+            const requested = new Set(ids.map(id => id.getKey()));
+            const current = new Map(selectedIds.map(id => [id.getKey(), id]));
+            const allSelected = ids.every(id => current.has(id.getKey()));
+            if (multi) {
+                for (const id of ids) {
+                    if (allSelected) current.delete(id.getKey());
+                    else current.set(id.getKey(), id);
+                }
+                selectedIds = [...current.values()];
+            } else {
+                selectedIds = allSelected && current.size === requested.size ? [] : [...ids];
+            }
+            return [...selectedIds];
+        },
+        clear: async () => { records.selections.push({ clear: true }); selectedIds = []; },
+        getSelectionIds: () => [...selectedIds],
+        hasSelection: () => selectedIds.length > 0,
+        registerOnSelectCallback: callback => { selectionCallback = callback; },
+        showContextMenu: async (id, position) => records.menus.push({ key: id.getKey?.(), position }),
+    };
     const host = {
         locale: options.locale || 'en-AU',
         hostCapabilities: { allowInteractions: options.allowInteractions !== false },
@@ -26,11 +51,7 @@ function createHost(options = {}) {
             };
             return builder;
         },
-        createSelectionManager: () => ({
-            select: async (ids, multi) => records.selections.push({ keys: ids.map(id => id.getKey()), multi }),
-            clear: async () => records.selections.push({ clear: true }),
-            showContextMenu: async (id, position) => records.menus.push({ key: id.getKey?.(), position }),
-        }),
+        createSelectionManager: () => selectionManager,
         tooltipService: {
             enabled: () => options.tooltips !== false,
             show: value => records.tooltips.push({ type: 'show', ...value }),
@@ -39,7 +60,10 @@ function createHost(options = {}) {
         },
         persistProperties: value => records.persisted.push(value),
     };
-    return { host, records };
+    return { host, records, restoreSelection(ids) {
+        selectedIds = ids;
+        selectionCallback?.([...ids]);
+    } };
 }
 
 function dataView(rows, options = {}) {

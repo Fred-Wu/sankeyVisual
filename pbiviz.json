@@ -1,7 +1,7 @@
 {
     "visual": {
-        "name": "sankeyFlowVisual",
-        "displayName": "Sankey Flow",
+        "name": "sankeyVisual",
+        "displayName": "Sankey Visual",
         "guid": "sankeyFlowVisual547C5E4DCB3A4FB09BCB3C955066110B",
         "visualClassName": "Visual",
         "version": "0.0.1.0",

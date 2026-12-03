@@ -18,7 +18,7 @@ function mount(options = {}) {
     const element = document.createElement('div');
     element.id = 'visual';
     document.body.appendChild(element);
-    const { host, records } = createHost(options);
+    const { host, records, restoreSelection } = createHost(options);
     const visual = new Visual({ element, host });
     let view = options.noFields ? undefined : dataView(options.rows || [
         ['East', 'Online', 'A', 80], ['East', 'Online', 'B', 40], ['West', 'Retail', 'B', 20],
@@ -26,7 +26,7 @@ function mount(options = {}) {
     let viewport = options.viewport || { width: 900, height: 600 };
     let applied = 0;
     const app = {
-        visual, host, records,
+        visual, host, records, restoreSelection,
         render(update = {}) {
             if (update.rows) view = dataView(update.rows, { ...options, ...update });
             if (update.noFields) view = undefined;
