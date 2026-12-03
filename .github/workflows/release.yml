@@ -64,15 +64,13 @@ jobs:
       - name: Extract changelog notes
         run: node scripts/release-notes.cjs
 
-      - name: Name release asset and generate checksum
+      - name: Verify release asset and generate checksum
         run: |
           set -euo pipefail
           version=$(node -p 'require("./pbiviz.json").visual.version')
-          guid=$(node -p 'require("./pbiviz.json").visual.guid')
           echo "VISUAL_VERSION=$version" >> "$GITHUB_ENV"
           cd release-artifacts
-          test -f "$guid.$version.pbiviz"
-          mv -- "$guid.$version.pbiviz" "sankey-visual-$version.pbiviz"
+          test -f "sankey-visual-$version.pbiviz"
           sha256sum "sankey-visual-$version.pbiviz" > SHA256SUMS.txt
 
       - name: Publish development build

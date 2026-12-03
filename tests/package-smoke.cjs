@@ -8,10 +8,14 @@ const buildFixture = require('./browser/build-fixture.cjs');
 async function main() {
     await buildFixture();
     const config = JSON.parse(fs.readFileSync('pbiviz.json', 'utf8'));
-    const filename = path.resolve('dist', `${config.visual.guid}.${config.visual.version}.pbiviz`);
+    const packageName = `sankey-visual-${config.visual.version}.pbiviz`;
+    const packages = fs.readdirSync('dist').filter(name => name.endsWith('.pbiviz'));
+    assert.deepEqual(packages, [packageName], 'Packaging must leave only the consistently named current visual');
+    const filename = path.resolve('dist', packageName);
     const zip = await JSZip.loadAsync(fs.readFileSync(filename));
     const resource = JSON.parse(await zip.file(`resources/${config.visual.guid}.pbiviz.json`).async('string'));
     assert.equal(resource.visual.version, config.visual.version);
+    assert.equal(resource.visual.guid, config.visual.guid);
     assert.equal(resource.visual.displayName, 'Sankey Visual');
     assert.deepEqual(resource.capabilities, JSON.parse(fs.readFileSync('capabilities.json', 'utf8')));
     for (const notice of ['Copyright 2010-2026 Mike Bostock',

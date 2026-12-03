@@ -6,7 +6,7 @@
   "scripts": {
     "pbiviz": "pbiviz",
     "start": "pbiviz start",
-    "package": "npm run version:check && pbiviz package --certification-audit && node scripts/include-notices.cjs",
+    "package": "npm run version:check && pbiviz package --certification-audit && node scripts/finalise-package.cjs",
     "version:check": "node scripts/version.cjs check",
     "version:bump": "node scripts/version.cjs bump",
     "eslint": "npx eslint . --ext .js,.jsx,.ts,.tsx",

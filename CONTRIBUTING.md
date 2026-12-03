@@ -16,7 +16,7 @@ npm run check
 
 ## Develop and package
 
-Use `npm start` to start the visual development server. Run `npm run package` to create the `.pbiviz` in `dist/`, including the required [palette licence notices](THIRD_PARTY_NOTICES.md).
+Use `npm start` to start the visual development server. Run `npm run package` to create `dist/sankey-visual-<version>.pbiviz`, including the required [palette licence notices](THIRD_PARTY_NOTICES.md). Local builds, CI artefacts and releases use this same filename. Packaging removes older generated packages for this visual from `dist/`.
 
 ## Submit a change
 
