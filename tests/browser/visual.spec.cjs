@@ -298,7 +298,7 @@ test('format pane edits persist selected-node colours without changing other nod
     await expect(node(page, 'East')).toHaveAttribute('fill', '#ff8800');
     await expect(node(page, 'West')).toHaveAttribute('fill', '#4e79a7');
     const objects = await page.evaluate(() => window.app.objects);
-    expect(objects.defaultNodes.$instances["[0,\"[0,\\\"stage0\\\",\\\"string\\\",\\\"East\\\"]\"]"].fill.solid.color).toBe('#ff8800');
+    expect(objects.defaultNodes.$instances["[0,\"sha256:35eb8a791928c7599411e61b43cdea0bdcf6b7bd53489831c136adee9cd741fc\"]"].fill.solid.color).toBe('#ff8800');
 });
 
 test('legacy link settings are cleaned up without applying the old shared colour', async ({ page }) => {

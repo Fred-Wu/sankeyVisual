@@ -28,6 +28,8 @@ async function main() {
         const page = await browser.newPage();
         const errors = [];
         const requests = [];
+        page.on('websocket', socket => requests.push(socket.url()));
+        page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
         page.on('pageerror', error => errors.push(error.message));
         page.on('request', request => requests.push(request.url()));
         await page.setContent('<!doctype html><body><div id="packaged-visual"></div></body>');

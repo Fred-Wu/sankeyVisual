@@ -9,6 +9,7 @@ const test = base.extend({
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
         const requests = [];
+        page.on('websocket', socket => requests.push(socket.url()));
         page.on('request', request => { if (/^https?:/.test(request.url())) requests.push(request.url()); });
         await page.coverage.startJSCoverage({ resetOnNavigation: false });
         await page.setContent('<!doctype html><html lang="en-AU"><body style="margin:0"></body></html>');

@@ -62,4 +62,4 @@ function mount(options = {}) {
     return app;
 }
 
-window.sankeyTest = { Visual, ...require("../../src/validation"), ...data, ...palettes, VisualFormattingSettingsModel, alignByInputOrder, csvParse, dataView, createHost, styles, build, mount };
+window.sankeyTest = { Visual, ...require("../../src/validation"), ...require("../../src/persistence"), ...data, ...palettes, VisualFormattingSettingsModel, alignByInputOrder, csvParse, dataView, createHost, styles, build, mount };

@@ -26,6 +26,7 @@
 "use strict";
 
 import powerbi from "powerbi-visuals-api";
+import { persistentNodeKey } from "./persistence";
 import { sankey, sankeyLinkHorizontal } from "d3-sankey";
 import type { SankeyGraph, SankeyLayout } from "d3-sankey";
 import { FormattingSettingsService } from "powerbi-visuals-utils-formattingmodel";
@@ -213,7 +214,7 @@ function mixWithWhite(color: string, intensity: number): string {
 
 function clampNodeToBounds(node: GraphNode, bounds: DragBounds): void {
     const nodeWidth = Math.max(1, (node.x1 || bounds.left) - (node.x0 || bounds.left));
-    const nodeHeight = Math.max(1, (node.y1 || bounds.top) - (node.y0 || bounds.top));
+    const nodeHeight = Math.max(0, (node.y1 ?? bounds.top) - (node.y0 ?? bounds.top));
     const nextX0 = clamp(node.x0 || bounds.left, bounds.left, bounds.right - nodeWidth);
     const nextY0 = clamp(node.y0 || bounds.top, bounds.top, bounds.bottom - nodeHeight);
 
@@ -240,6 +241,7 @@ export class Visual implements IVisual {
     private formattingSettings = new VisualFormattingSettingsModel();
     private cancelGesture?: () => void;
     private destroyed = false;
+    private dataWarnings: string[] = [];
     private modelValueFormatter: valueFormatter.IValueFormatter;
     private percentageValueFormatter: valueFormatter.IValueFormatter;
     private suppressClickSelection: boolean = false;
@@ -395,10 +397,16 @@ export class Visual implements IVisual {
             this.configureValueFormatters(dataView);
 
             const colours = this.nodeColours.update(dataView, changes => {
-                if (this.allowInteractions) this.host.persistProperties(changes);
+                if (this.allowInteractions) this.persistProperties(changes);
             });
             this.formattingSettings.defaultNodes.paletteMode.value = colours.mode;
             const nodePositionMap = this.parseNodePositionMap(this.formattingSettings.persistedState.nodePositionMap.value);
+            const storedPositions = this.formattingSettings.persistedState.nodePositionMap.value;
+            const normalisedPositions = this.serializeNodePositionMap(nodePositionMap);
+            if (storedPositions && storedPositions !== normalisedPositions && this.allowInteractions) {
+                this.persistProperties({ merge: [{ objectName: "persistedState", selector: undefined,
+                    properties: { nodePositionMap: normalisedPositions } }] });
+            }
             const persistedSelectedNodeName = this.pendingSelectedNodeName ?? "";
             const hasAssignedFields = Boolean(dataView?.metadata?.columns?.length);
             const styleContext = this.buildAppliedStyleContext(colours.styles, colours.mode);
@@ -410,6 +418,7 @@ export class Visual implements IVisual {
                 this.host.locale,
             );
 
+            this.dataWarnings = visualData.warnings;
             const activeNodeTargetName = this.getActiveNodeTargetName(
                 visualData,
                 persistedSelectedNodeName,
@@ -419,10 +428,13 @@ export class Visual implements IVisual {
                 nodeTargetName: nodeTarget.label,
                 nodeTargetStyle: nodeTarget.style,
                 nodeColourSelector: activeNodeTargetName ? this.nodeColours.selector(activeNodeTargetName) : undefined,
-                showNodeStyleControls: nodeTarget.showStyleControls,
-                showNodeFillControl: nodeTarget.showFillControl,
+                showNodeStyleControls: nodeTarget.showStyleControls && Boolean(activeNodeTargetName && this.nodeColours.selector(activeNodeTargetName)),
+                showNodeFillControl: nodeTarget.showFillControl && Boolean(activeNodeTargetName && this.nodeColours.selector(activeNodeTargetName)),
             });
 
+            if (activeNodeTargetName && !this.nodeColours.selector(activeNodeTargetName)) {
+                visualData.warnings.push("The 2,000-node colour override limit was reached. Reset Node Format to customise more nodes.");
+            }
             const focusKey = this.svg.contains(document.activeElement)
                 ? document.activeElement?.getAttribute("data-focus-key") : undefined;
             this.refreshSelection = undefined;
@@ -484,8 +496,8 @@ export class Visual implements IVisual {
             nodeStyles: nodeStyleMap,
             linkStyles: {},
             isHighContrast: colorPalette.isHighContrast,
-            highContrastForeground: colorPalette.foreground.value,
-            highContrastBackground: colorPalette.background.value,
+            highContrastForeground: safeColour(colorPalette.foreground.value, "#000000"),
+            highContrastBackground: safeColour(colorPalette.background.value, "#ffffff"),
         };
     }
 
@@ -520,7 +532,7 @@ export class Visual implements IVisual {
         viewport = { width: finiteSetting(viewport.width, 0, 0, 100000), height: finiteSetting(viewport.height, 0, 0, 100000) };
         this.currentViewport = viewport;
         this.root.classList.toggle("high-contrast", this.host.colorPalette.isHighContrast);
-        this.root.style.setProperty("--sankey-foreground", safeColour(this.host.colorPalette.foreground.value));
+        this.root.style.setProperty("--sankey-foreground", safeColour(this.host.colorPalette.foreground.value, "#000000"));
         this.root.style.setProperty("--sankey-background", safeColour(this.host.colorPalette.background.value, "#ffffff"));
         this.surface.style.width = `${viewport.width}px`;
         this.surface.style.height = `${viewport.height}px`;
@@ -578,13 +590,27 @@ export class Visual implements IVisual {
             bottom: layoutBottom,
         };
 
+        const columns = Math.max(...visualData.nodes.map(node => node.layerIndex)) + 1;
+        const maxNodeWidth = (layoutWidth - (columns - 1) * 12) / columns;
+        if (maxNodeWidth < 8) {
+            this.renderMessage("Resize the visual to give each Sankey stage enough horizontal space.");
+            return;
+        }
+        const counts = new Map<number, number>();
+        visualData.nodes.forEach(node => counts.set(node.layerIndex, (counts.get(node.layerIndex) ?? 0) + 1));
+        const largestColumn = Math.max(...counts.values());
+        if (largestColumn * 4 + (largestColumn - 1) * 2 > layoutHeight) {
+            this.renderMessage("Too many nodes for this visual size. Filter the data or increase the visual height.");
+            return;
+        }
+        const maxPadding = largestColumn > 1 ? (layoutHeight - largestColumn * 4) / (largestColumn - 1) : 80;
         const sankeyLayout: SankeyGenerator = sankey<VisualNode, VisualLink>()
             .nodeId((node: VisualNode) => node.id)
             .nodeAlign(alignByInputOrder)
             .nodeSort(null)
             .linkSort(null)
-            .nodeWidth(Math.min(layoutWidth, finiteSetting(this.formattingSettings.layout.nodeWidth.value, 18, 8, 48)))
-            .nodePadding(finiteSetting(this.formattingSettings.layout.nodePadding.value, 18, 4, 80))
+            .nodeWidth(Math.min(maxNodeWidth, finiteSetting(this.formattingSettings.layout.nodeWidth.value, 18, 8, 48)))
+            .nodePadding(Math.min(maxPadding, finiteSetting(this.formattingSettings.layout.nodePadding.value, 18, 4, 80)))
             .extent([
                 [dragBounds.left, dragBounds.top],
                 [dragBounds.right, dragBounds.bottom],
@@ -653,7 +679,7 @@ export class Visual implements IVisual {
                         : isHovered
                             ? Math.min(0.92, Math.max(link.opacity, 0.72))
                             : link.opacity,
-                    "stroke-width": Math.max(1, link.width || 1),
+                    "stroke-width": link.width ?? 0,
                     "aria-pressed": String(isSelected),
                 });
 
@@ -679,7 +705,7 @@ export class Visual implements IVisual {
                     ry: 7,
                     fill: "none",
                     stroke: this.host.colorPalette.isHighContrast
-                        ? this.host.colorPalette.foreground.value
+                        ? safeColour(this.host.colorPalette.foreground.value, "#000000")
                         : "#0f172a",
                     "stroke-width": (isSelected || isFocused) ? 2 : 0,
                     opacity: (isSelected || isFocused) ? 1 : 0,
@@ -689,11 +715,11 @@ export class Visual implements IVisual {
                     x: x0,
                     y: y0,
                     width: Math.max(1, x1 - x0),
-                    height: Math.max(4, y1 - y0),
+                    height: Math.max(0, y1 - y0),
                     fill: node.color,
                     "fill-opacity": node.opacity,
                     stroke: this.host.colorPalette.isHighContrast
-                        ? this.host.colorPalette.foreground.value
+                        ? safeColour(this.host.colorPalette.foreground.value, "#000000")
                         : "rgba(15, 23, 42, 0.18)",
                     "stroke-width": 1,
                     "aria-pressed": String(isSelected),
@@ -931,13 +957,15 @@ export class Visual implements IVisual {
     }
 
     private renderWarnings(warnings: string[]): void {
+        warnings = [...new Set([...this.dataWarnings, ...warnings])];
         if (warnings.length === 0) {
             this.warning.textContent = "";
             this.warning.classList.remove("is-visible");
             return;
         }
 
-        const displayedWarnings = warnings.slice(0, 2);
+        const isDetail = (warning: string): boolean => /^(Row |Additional invalid)/.test(warning);
+        const displayedWarnings = [...warnings.filter(warning => !isDetail(warning)), ...warnings.filter(isDetail).slice(0, 2)];
         const suffix = warnings.length > displayedWarnings.length ? ` (+${warnings.length - displayedWarnings.length} more)` : "";
         this.warning.textContent = `${displayedWarnings.join(" ")}${suffix}`;
         this.warning.classList.add("is-visible");
@@ -969,10 +997,10 @@ export class Visual implements IVisual {
             rx: 12,
             ry: 12,
             fill: this.host.colorPalette.isHighContrast
-                ? this.host.colorPalette.background.value
+                ? safeColour(this.host.colorPalette.background.value, "#ffffff")
                 : "rgba(248, 250, 252, 0.92)",
             stroke: this.host.colorPalette.isHighContrast
-                ? this.host.colorPalette.foreground.value
+                ? safeColour(this.host.colorPalette.foreground.value, "#000000")
                 : "rgba(148, 163, 184, 0.35)",
         });
 
@@ -985,13 +1013,14 @@ export class Visual implements IVisual {
             "dominant-baseline": "middle",
             "font-size": 13,
             fill: this.host.colorPalette.isHighContrast
-                ? this.host.colorPalette.foreground.value
+                ? safeColour(this.host.colorPalette.foreground.value, "#000000")
                 : "#334155",
         });
 
         messageGroup.appendChild(background);
         messageGroup.appendChild(text);
         this.svg.appendChild(messageGroup);
+        this.renderWarnings([]);
     }
 
     private handleWheelZoom(event: WheelEvent): void {
@@ -1218,7 +1247,7 @@ export class Visual implements IVisual {
             moved = true;
 
             const nodeWidth = Math.max(1, (node.x1 || 0) - (node.x0 || 0));
-            const nodeHeight = Math.max(1, (node.y1 || 0) - (node.y0 || 0));
+            const nodeHeight = Math.max(0, (node.y1 ?? 0) - (node.y0 ?? 0));
             const pointerPoint = this.getGraphPointFromClient(moveEvent.clientX, moveEvent.clientY);
             const desiredX0 = clamp(pointerPoint.x - pointerOffsetX, dragBounds.left, dragBounds.right - nodeWidth);
             const desiredY0 = clamp(pointerPoint.y - pointerOffsetY, dragBounds.top, dragBounds.bottom - nodeHeight);
@@ -1285,13 +1314,13 @@ export class Visual implements IVisual {
         const layoutHeight = Math.max(1, dragBounds.bottom - dragBounds.top);
 
         graph.nodes.forEach((currentNode: GraphNode) => {
-            const storedPosition = nodePositionMap[currentNode.id];
+            const storedPosition = nodePositionMap[persistentNodeKey(currentNode.id)];
             if (!storedPosition) {
                 return;
             }
 
             const nodeWidth = Math.max(1, (currentNode.x1 || 0) - (currentNode.x0 || 0));
-            const nodeHeight = Math.max(1, (currentNode.y1 || 0) - (currentNode.y0 || 0));
+            const nodeHeight = Math.max(0, (currentNode.y1 ?? 0) - (currentNode.y0 ?? 0));
 
             if (isFiniteNumber(storedPosition.x)) {
                 const availableWidth = Math.max(1, layoutWidth - nodeWidth);
@@ -1314,8 +1343,8 @@ export class Visual implements IVisual {
     private persistNodePositions(graph: SankeyGraph<VisualNode, VisualLink>, dragBounds: DragBounds, movedId: string): void {
         const existingPositionMap = this.parseNodePositionMap(this.formattingSettings.persistedState.nodePositionMap.value);
         const nextPositionMap: NodePositionMap = {
-            ...Object.fromEntries(Object.entries(existingPositionMap).filter(([id]) => graph.nodes.some(node => node.id === id))),
-            [movedId]: this.buildNodePositionMap(graph, dragBounds)[movedId],
+            ...Object.fromEntries(Object.entries(existingPositionMap).filter(([id]) => graph.nodes.some(node => persistentNodeKey(node.id) === id))),
+            [persistentNodeKey(movedId)]: this.buildNodePositionMap(graph, dragBounds)[persistentNodeKey(movedId)],
         };
         const currentSerialized = this.serializeNodePositionMap(existingPositionMap);
         const nextSerialized = this.serializeNodePositionMap(nextPositionMap);
@@ -1324,7 +1353,7 @@ export class Visual implements IVisual {
             return;
         }
 
-        this.host.persistProperties({
+        this.persistProperties({
             merge: [
                 {
                     objectName: "persistedState",
@@ -1344,11 +1373,11 @@ export class Visual implements IVisual {
 
         graph.nodes.forEach((node: GraphNode) => {
             const nodeWidth = Math.max(1, (node.x1 || 0) - (node.x0 || 0));
-            const nodeHeight = Math.max(1, (node.y1 || 0) - (node.y0 || 0));
+            const nodeHeight = Math.max(0, (node.y1 ?? 0) - (node.y0 ?? 0));
             const availableWidth = Math.max(1, layoutWidth - nodeWidth);
             const availableHeight = Math.max(1, layoutHeight - nodeHeight);
 
-            positionMap[node.id] = {
+            positionMap[persistentNodeKey(node.id)] = {
                 x: clamp(((node.x0 || dragBounds.left) - dragBounds.left) / availableWidth, 0, 1),
                 y: clamp(((node.y0 || dragBounds.top) - dragBounds.top) / availableHeight, 0, 1),
             };
@@ -1370,7 +1399,7 @@ export class Visual implements IVisual {
                 const value = parsed[key];
 
                 if (typeof value === "number" && Number.isFinite(value)) {
-                    nodePositionMap[key] = { y: clamp(value, 0, 1) };
+                    nodePositionMap[persistentNodeKey(key)] = { y: clamp(value, 0, 1) };
                     return;
                 }
 
@@ -1387,7 +1416,7 @@ export class Visual implements IVisual {
                     }
 
                     if (normalizedPosition.x !== undefined || normalizedPosition.y !== undefined) {
-                        nodePositionMap[key] = normalizedPosition;
+                        nodePositionMap[persistentNodeKey(key)] = normalizedPosition;
                     }
                 }
             });
@@ -1572,40 +1601,62 @@ export class Visual implements IVisual {
         this.showLinkTooltip(link, x, y);
     }
 
-    private showTooltip(dataItems: TooltipItem[], identities: ISelectionId[], clientX: number, clientY: number, isTouchEvent = false): void {
-        if (!this.host.tooltipService.enabled()) {
-            return;
+    private callHost(action: () => unknown, message: string): void {
+        try {
+            const result = action();
+            // Host methods declared void may still return a rejected promise.
+            if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+                void Promise.resolve(result).catch(() => { if (!this.destroyed) this.renderWarnings([message]); });
+            }
+        } catch {
+            if (!this.destroyed) this.renderWarnings([message]);
         }
+    }
 
-        this.host.tooltipService.show({
-            coordinates: [clientX, clientY],
-            isTouchEvent,
-            dataItems,
-            identities,
-        });
+    private persistProperties(changes: powerbi.VisualObjectInstancesToPersist): void {
+        this.callHost(() => this.host.persistProperties(changes), "Power BI could not save formatting. Please try again.");
+    }
+
+    private showTooltip(dataItems: TooltipItem[], identities: ISelectionId[], clientX: number, clientY: number, isTouchEvent = false): void {
+        this.callHost(() => {
+            if (!this.host.tooltipService.enabled()) {
+                return;
+            }
+
+            return this.host.tooltipService.show({
+                coordinates: [clientX, clientY],
+                isTouchEvent,
+                dataItems,
+                identities,
+            });
+        }, "The Power BI tooltip is unavailable. Please try again.");
     }
 
     private moveTooltip(identities: ISelectionId[], clientX: number, clientY: number): void {
-        if (!this.host.tooltipService.enabled()) {
-            return;
-        }
+        this.callHost(() => {
+            if (!this.host.tooltipService.enabled()) {
+                return;
+            }
 
-        this.host.tooltipService.move({
-            coordinates: [clientX, clientY],
-            isTouchEvent: false,
-            identities,
-        });
+            return this.host.tooltipService.move({
+                coordinates: [clientX, clientY],
+                isTouchEvent: false,
+                identities,
+            });
+        }, "The Power BI tooltip is unavailable. Please try again.");
     }
 
     private hideTooltip(): void {
-        if (!this.host.tooltipService.enabled()) {
-            return;
-        }
+        this.callHost(() => {
+            if (!this.host.tooltipService.enabled()) {
+                return;
+            }
 
-        this.host.tooltipService.hide({
-            isTouchEvent: false,
-            immediately: false,
-        });
+            return this.host.tooltipService.hide({
+                isTouchEvent: false,
+                immediately: false,
+            });
+        }, "The Power BI tooltip is unavailable. Please try again.");
     }
 
     private getNodeLabelAttributes(node: GraphNode, viewportWidth: number): Record<string, string | number> {
@@ -1624,7 +1675,7 @@ export class Visual implements IVisual {
             "dominant-baseline": "middle",
             "font-size": finiteSetting(this.formattingSettings.labels.fontSize.value, 12, 8, 28),
             fill: this.host.colorPalette.isHighContrast
-                ? this.host.colorPalette.foreground.value
+                ? safeColour(this.host.colorPalette.foreground.value, "#000000")
                 : this.formattingSettings.labels.fill.value.value,
         };
     }
@@ -1644,7 +1695,7 @@ export class Visual implements IVisual {
             "dominant-baseline": "middle",
             "font-size": finiteSetting(this.formattingSettings.linkLabels.fontSize.value, 10, 8, 28),
             fill: this.host.colorPalette.isHighContrast
-                ? this.host.colorPalette.foreground.value
+                ? safeColour(this.host.colorPalette.foreground.value, "#000000")
                 : this.formattingSettings.linkLabels.fill.value.value,
         };
     }
@@ -1703,7 +1754,7 @@ export class Visual implements IVisual {
     }
 
     private showContextMenuAtCoordinates(selectionId: ISelectionId | undefined, x: number, y: number): void {
-        void Promise.resolve(this.selectionManager.showContextMenu(
+        void Promise.resolve().then(() => this.selectionManager.showContextMenu(
             selectionId || ({} as ISelectionId),
             {
                 x,
@@ -1717,7 +1768,7 @@ export class Visual implements IVisual {
             return;
         }
 
-        void Promise.resolve(this.selectionManager.select(selectionIds, multiSelect)).then(() => this.syncSelection())
+        void Promise.resolve().then(() => this.selectionManager.select(selectionIds, multiSelect)).then(() => this.syncSelection())
             .catch(() => this.renderWarnings(["Power BI could not apply the selection. Please try again."]));
     }
 
@@ -1739,7 +1790,7 @@ export class Visual implements IVisual {
 
     private persistSelectedNodeName(nodeId?: string): void {
         this.pendingSelectedNodeName = nodeId;
-        this.host.refreshHostData();
+        this.callHost(() => this.host.refreshHostData(), "Power BI could not refresh formatting. Please try again.");
     }
 
     private selectNode(node: VisualNode, multiSelect: boolean): void {
@@ -1766,7 +1817,7 @@ export class Visual implements IVisual {
         }
 
         this.persistSelectedNodeName(undefined);
-        void Promise.resolve(this.selectionManager.clear()).then(() => this.syncSelection())
+        void Promise.resolve().then(() => this.selectionManager.clear()).then(() => this.syncSelection())
             .catch(() => this.renderWarnings(["Power BI could not clear the selection. Please try again."]));
     }
 

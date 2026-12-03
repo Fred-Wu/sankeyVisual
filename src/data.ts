@@ -1,4 +1,5 @@
 import powerbi from "powerbi-visuals-api";
+import { persistentNodeKey } from "./persistence";
 import { safeColour, readDictionary, writeDictionary } from "./validation";
 import { valueFormatter } from "powerbi-visuals-utils-formattingutils";
 
@@ -83,6 +84,7 @@ interface PendingLink {
 }
 
 interface SankeyAccumulator {
+    completenessWarnings: Set<string>;
     contributions: number;
     nodeOrder: string[];
     nodes: Map<string, PendingNode>;
@@ -97,6 +99,16 @@ export const maxInputRows = 30000;
 export const maxStages = 10;
 const maxContributions = 300000;
 const maxCellLength = 4096;
+
+function addCompletenessWarning(accumulator: SankeyAccumulator, warning: string): void {
+    accumulator.completenessWarnings.add(warning);
+}
+
+function validCategory(value: unknown): boolean {
+    return value == null || typeof value === "string" || typeof value === "boolean"
+        || (typeof value === "number" && Number.isFinite(value))
+        || (value instanceof Date && Number.isFinite(value.getTime()));
+}
 
 function addWarning(accumulator: SankeyAccumulator, warning: string): void {
     if (accumulator.warnings.length < maxDetailedWarnings) {
@@ -165,7 +177,7 @@ function parsePairCell(input: string): Array<{ source: string; target: string }>
 
 export function buildNodeId(value: powerbi.PrimitiveValue, layerIndex: number, field: string): string {
     return JSON.stringify([layerIndex, field, value instanceof Date ? "date" : typeof value,
-        value instanceof Date ? value.toISOString() : value]);
+        value instanceof Date ? (Number.isFinite(value.getTime()) ? value.toISOString() : "invalid-date") : value]);
 }
 
 function addNodeIfMissing(
@@ -188,6 +200,7 @@ function addNodeIfMissing(
 
 function createAccumulator(): SankeyAccumulator {
     return {
+        completenessWarnings: new Set(),
         contributions: 0,
         nodeOrder: [],
         nodes: new Map<string, PendingNode>(),
@@ -260,19 +273,19 @@ function addLink(
     }
 
     if (++accumulator.contributions > maxContributions) {
-        if (accumulator.contributions === maxContributions + 1) addWarning(accumulator, "Input processing limit reached; some flows were omitted.");
+        if (accumulator.contributions === maxContributions + 1) addCompletenessWarning(accumulator, "Input processing limit reached; some flows were omitted.");
         return;
     }
     const linkKey = JSON.stringify([sourceId, targetId]);
     const currentLink = accumulator.links.get(linkKey);
     if (!currentLink && accumulator.links.size >= 10000) {
-        addWarning(accumulator, "The 10,000-flow processing limit was reached; totals are incomplete. Filter the report.");
+        addCompletenessWarning(accumulator, "The 10,000-flow processing limit was reached; totals are incomplete. Filter the report.");
         return;
     }
     if (![(accumulator.nodes.get(sourceId)?.outgoingValue ?? 0) + value,
         (accumulator.nodes.get(targetId)?.incomingValue ?? 0) + value,
         (currentLink?.value ?? 0) + value].every(Number.isFinite)) {
-        addWarning(accumulator, "A flow exceeded the supported numeric range and was skipped; totals are incomplete.");
+        addCompletenessWarning(accumulator, "A flow exceeded the supported numeric range and was skipped; totals are incomplete.");
         return;
     }
     addNodeIfMissing(accumulator, sourceId, sourceLabel, sourceLayerIndex);
@@ -394,8 +407,8 @@ function getNodeBaseColor(nodeId: string, paletteColor: string, styles: AppliedS
         return styles.highContrastBackground;
     }
 
-    if (styles.nodeStyles[nodeId]) {
-        return styles.nodeStyles[nodeId].color;
+    if (styles.nodeStyles[persistentNodeKey(nodeId)]) {
+        return styles.nodeStyles[persistentNodeKey(nodeId)].color;
     }
 
     if (styles.useThemePalette || styles.nodePaletteColors?.length) {
@@ -410,8 +423,8 @@ function getNodeOpacity(nodeId: string, styles: AppliedStyleContext): number {
         return 1;
     }
 
-    if (styles.nodeStyles[nodeId]) {
-        return clampOpacity(styles.nodeStyles[nodeId].opacity);
+    if (styles.nodeStyles[persistentNodeKey(nodeId)]) {
+        return clampOpacity(styles.nodeStyles[persistentNodeKey(nodeId)].opacity);
     }
 
     return clampOpacity(styles.defaultNodeOpacity);
@@ -507,8 +520,9 @@ function limitAccumulatorForRendering(accumulator: SankeyAccumulator): SankeyAcc
         .slice(0, maxRenderedLinks);
     const limitedAccumulator = createAccumulator();
 
+    limitedAccumulator.completenessWarnings = new Set(accumulator.completenessWarnings);
+    limitedAccumulator.completenessWarnings.add(`Displaying the top ${maxRenderedLinks.toLocaleString()} of ${accumulator.links.size.toLocaleString()} aggregated flows; totals are incomplete. Filter the report.`);
     limitedAccumulator.warnings = [
-        `Displaying the top ${maxRenderedLinks.toLocaleString()} of ${accumulator.links.size.toLocaleString()} aggregated flows by value to protect report performance.`,
         ...accumulator.warnings,
     ];
 
@@ -616,7 +630,7 @@ function finalizeSankeyData(accumulator: SankeyAccumulator, palette: IColorPalet
     return {
         nodes,
         links,
-        warnings: renderingAccumulator.warnings,
+        warnings: [...renderingAccumulator.completenessWarnings, ...renderingAccumulator.warnings],
     };
 }
 
@@ -653,14 +667,18 @@ function buildSankeyDataFromTable(
         createCategoryValueFormatter(table.columns[index], cultureSelector));
 
     if (pairIndexes.length > maxStages) return { nodes: [], links: [], warnings: ["Use at most 10 category fields."] };
-    if ((table.rows?.length ?? 0) >= maxInputRows) addWarning(accumulator, "The 30,000-row limit was reached; totals may be incomplete. Filter the report to verify completeness.");
+    if ((table.rows?.length ?? 0) >= maxInputRows) addCompletenessWarning(accumulator, "The 30,000-row limit was reached; totals may be incomplete. Filter the report to verify completeness.");
     table.rows?.slice(0, maxInputRows).forEach((row: powerbi.DataViewTableRow, rowIndex: number) => {
-        const rawValue = Number(row[valueIndex]);
-        if (!Number.isFinite(rawValue) || rawValue <= 0) {
+        const rawValue = row?.[valueIndex];
+        if (typeof rawValue !== "number" || !Number.isFinite(rawValue) || rawValue <= 0) {
             addWarning(accumulator, `Row ${rowIndex + 1} has a non-positive Values entry and was skipped.`);
             return;
         }
 
+        if (pairIndexes.some(index => !validCategory(row[index]))) {
+            addWarning(accumulator, `Row ${rowIndex + 1} has an invalid category and was skipped.`);
+            return;
+        }
         const selectionId = buildTableRowSelectionId(selectionIdBuilderFactory, table, rowIndex);
 
         if (pairIndexes.length === 1) {
@@ -706,14 +724,18 @@ function buildSankeyDataFromCategorical(
         createCategoryValueFormatter(column.source, cultureSelector));
 
     if (categoryColumns.length > maxStages) return { nodes: [], links: [], warnings: ["Use at most 10 category fields."] };
-    if (rowCount >= maxInputRows) addWarning(accumulator, "The 30,000-row limit was reached; totals may be incomplete. Filter the report to verify completeness.");
+    if (rowCount >= maxInputRows) addCompletenessWarning(accumulator, "The 30,000-row limit was reached; totals may be incomplete. Filter the report to verify completeness.");
     for (let rowIndex = 0; rowIndex < Math.min(rowCount, maxInputRows); rowIndex++) {
-        const rawValue = Number(valueColumn.values?.[rowIndex]);
-        if (!Number.isFinite(rawValue) || rawValue <= 0) {
+        const rawValue = valueColumn.values?.[rowIndex];
+        if (typeof rawValue !== "number" || !Number.isFinite(rawValue) || rawValue <= 0) {
             addWarning(accumulator, `Row ${rowIndex + 1} has a non-positive Values entry and was skipped.`);
             continue;
         }
 
+        if (categoryColumns.some(column => !validCategory(column.values[rowIndex]))) {
+            addWarning(accumulator, `Row ${rowIndex + 1} has an invalid category and was skipped.`);
+            continue;
+        }
         const selectionId = buildCategoricalRowSelectionId(selectionIdBuilderFactory, categoryColumns, rowIndex);
 
         if (categoryColumns.length === 1) {
@@ -795,15 +817,19 @@ export function buildSankeyData(
     const accumulator = createAccumulator();
     const categoryFormatter = createCategoryValueFormatter(categoryColumn.source, cultureSelector);
 
-    if (categoryColumn.values.length >= maxInputRows) addWarning(accumulator, "The 30,000-row limit was reached; totals may be incomplete.");
+    if (categoryColumn.values.length >= maxInputRows) addCompletenessWarning(accumulator, "The 30,000-row limit was reached; totals may be incomplete.");
     categoryColumn.values.slice(0, maxInputRows).forEach((rawPair: powerbi.PrimitiveValue, index: number) => {
-        const rawValue = Number(valueColumn.values?.[index]);
+        const rawValue = valueColumn.values?.[index];
 
-        if (!Number.isFinite(rawValue) || rawValue <= 0) {
+        if (typeof rawValue !== "number" || !Number.isFinite(rawValue) || rawValue <= 0) {
             addWarning(accumulator, `Row ${index + 1} has a non-positive Values entry and was skipped.`);
             return;
         }
 
+        if (!validCategory(rawPair)) {
+            addWarning(accumulator, `Row ${index + 1} has an invalid category and was skipped.`);
+            return;
+        }
         addInlinePairRow(
             accumulator,
             categoryFormatter(rawPair),

@@ -16,7 +16,11 @@ npm run check
 
 ## Develop and package
 
-Use `npm start` to start the visual development server. Run `npm run package` to create `dist/sankey-visual-<version>.pbiviz`, including the required [palette licence notices](THIRD_PARTY_NOTICES.md). Local builds, CI artefacts and releases use this same filename. Packaging removes older generated packages for this visual from `dist/`.
+Use `npm start` to start the visual development server. Run `npm run package` to create `dist/sankey-visual-<version>.pbiviz`, including the required [palette licence notices](THIRD_PARTY_NOTICES.md). Use `npm run package` as the certification packaging command: it runs the standard Power BI packager followed by licence inclusion, payload checks and deterministic ZIP finalisation. Local builds, CI artefacts and releases use this same filename. Packaging removes older generated packages for this visual from `dist/`.
+
+## Independent build verification
+
+Run `npm run test:clean-reproducibility` to compare packages from two separate clean installations using the current source and lockfile. The command creates one local source snapshot (including uncommitted review changes), clones it with LF and CRLF checkout settings, runs `npm ci` and `npm run package` in each clone, and compares SHA-256 hashes. Logs and provenance are kept under `.tmp/clean-repro-*/`. It does not modify the working branch or publish anything. Use the approved commit in a clean working tree for submission verification. A result on one operating system does not establish cross-platform reproducibility.
 
 ## Submit a change
 

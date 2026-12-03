@@ -18,9 +18,11 @@
     "test:package": "npm run package && node tests/package-smoke.cjs",
     "audit": "npm audit --audit-level=moderate",
     "check": "npm run version:check && npm run lint && npm run typecheck && npm test && npm run audit && npm run test:package && npm run test:reproducibility",
-    "test:reproducibility": "node tests/package-reproducibility.cjs"
+    "test:reproducibility": "node tests/package-reproducibility.cjs",
+    "test:clean-reproducibility": "node tests/package-clean-reproducibility.cjs"
   },
   "dependencies": {
+    "@noble/hashes": "2.4.0",
     "@types/d3": "7.4.3",
     "@types/d3-sankey": "^0.12.5",
     "d3": "7.9.2",

@@ -42,7 +42,7 @@ for (const mode of ['categorical', 'table']) {
     test(`${mode}: invalid weights are skipped and warning volume is bounded`, async ({ page }) => {
         const graph = await page.evaluate(mode => window.sankeyTest.build([
             ...[0, -1, NaN, Infinity, undefined, null, '', 'invalid', -Infinity, 0, 0, 0].map(value => ['A', 'B', value]),
-            ['A', 'B', '12.5'],
+            ['A', 'B', '12.5'], ['A', 'B', 12.5],
         ], { mode }), mode);
         expect(graph.links).toHaveLength(1);
         expect(graph.links[0].value).toBe(12.5);
@@ -184,6 +184,7 @@ test('style precedence, link inheritance and high contrast are applied to the gr
         const rows = [['A', 'B', 1]];
         const overrides = { nodeStyles: { "[0,\"stage0\",\"string\",\"A\"]": { color: '#ff0000', opacity: 35 } },
             linkStyles: { "[\"[0,\\\"stage0\\\",\\\"string\\\",\\\"A\\\"]\",\"[1,\\\"stage1\\\",\\\"string\\\",\\\"B\\\"]\"]": { color: '#00ff00', opacity: 25 } } };
+        overrides.nodeStyles = Object.fromEntries(Object.entries(overrides.nodeStyles).map(([id, style]) => [api.persistentNodeKey(id), style]));
         return [
             api.build(rows, { styles: overrides }),
             api.build(rows, { styles: { ...overrides, inheritLinkColor: false } }),

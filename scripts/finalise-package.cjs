@@ -3,7 +3,7 @@ const path = require('node:path');
 const JSZip = require('jszip');
 const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { verifyFinalPayload, dependencyNotices } = require('./package-assurance.cjs');
+const { inspectCss, verifyFinalPayload, dependencyNotices } = require('./package-assurance.cjs');
 
 async function main() {
     const config = JSON.parse(await fs.readFile('pbiviz.json', 'utf8'));
@@ -12,7 +12,10 @@ async function main() {
     const resourcePath = `resources/${config.visual.guid}.pbiviz.json`;
     const zip = await JSZip.loadAsync(await fs.readFile(file));
     const resource = JSON.parse(await zip.file(resourcePath).async('string'));
-    const notices = `${await fs.readFile('THIRD_PARTY_NOTICES.md', 'utf8')}\n\n${dependencyNotices()}`;
+    // Git may check out notices with CRLF on Windows; archive bytes must not
+    // depend on core.autocrlf or the source checkout's newline convention.
+    const notices = `${await fs.readFile('THIRD_PARTY_NOTICES.md', 'utf8')}\n\n${dependencyNotices()}`.replace(/\r\n?/g, '\n');
+    inspectCss(resource.content.css);
     const originalJavaScript = resource.content.js;
     // The packager omits Terser's separate licence file. Keep the complete notices
     // inside the bundled JavaScript so they travel with every imported visual.

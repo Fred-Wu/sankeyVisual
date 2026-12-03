@@ -123,14 +123,14 @@ test('colour reset descriptors cover saved nodes, including nodes outside the cu
     await page.evaluate(() => window.app.render({ rows: [['New', 'Target', 5]], objects: window.app.objects }));
     const descriptors = await page.evaluate(() => window.app.visual.getFormattingModel().cards
         .find(c => c.displayName === 'Node Format').revertToDefaultDescriptors);
-    expect(descriptors).toContainEqual({ objectName: 'defaultNodes', propertyName: 'fill', selector: { id: "[0,\"[0,\\\"stage0\\\",\\\"string\\\",\\\"East\\\"]\"]" } });
+    expect(descriptors).toContainEqual({ objectName: 'defaultNodes', propertyName: 'fill', selector: { id: "[0,\"sha256:35eb8a791928c7599411e61b43cdea0bdcf6b7bd53489831c136adee9cd741fc\"]" } });
 });
 
 test('damaged palette state and unrelated instances cannot colour nodes', async ({ page }) => {
     for (const paletteState of ['{bad', 'null', '{"mode":"unknown","revision":0}', '{"mode":"tableau","revision":-1}']) {
         await mount(page, { objects: { persistedState: { paletteState }, defaultNodes: {
             paletteMode: 'reportPalette', $instances: { unrelated: { fill: { solid: { color: '#ff0000' } } },
-                "[0,\"[0,\\\"stage0\\\",\\\"string\\\",\\\"East\\\"]\"]": { fill: { solid: { color: ' ' } } } },
+                "[0,\"sha256:35eb8a791928c7599411e61b43cdea0bdcf6b7bd53489831c136adee9cd741fc\"]": { fill: { solid: { color: ' ' } } } },
         } } });
         expect((await colours(page)).nodes).toEqual(Array(6).fill('#4e79a7'));
     }
