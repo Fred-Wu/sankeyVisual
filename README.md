@@ -10,26 +10,32 @@ A custom Power BI visual for showing how values flow between categories. The wid
 
 ## Prepare your data
 
-The visual uses **distinct combinations of the selected group columns**, with **one aggregated numeric value for each combination**:
+For a multi-stage Sankey, the input must describe **a path through the categories and a numeric value for that path**:
 
-| Region | Channel | Product | Amount |
-| --- | --- | --- | ---: |
-| East | Online | Product A | 80 |
-| West | Retail | Product B | 20 |
-| East | Retail | Product B | 40 |
+- A separate category column for each stage, with at least two stages.
+- One summarised value for each distinct combination of those categories, such as an event count or total amount.
 
-In the visual's field wells:
+For example, a prepared summary looks like this:
 
-- **Source->Target Pair(s):** Add the group columns in stage order: **Region**, **Channel**, then **Product**. Use at least two group columns.
-- **Values:** Add one numeric measure, such as **Sum of Amount**.
+| Region | Channel | Product | Fulfillment | Amount |
+| --- | --- | --- | --- | ---: |
+| East | Online | Product A | Delivered | 80 |
+| East | Retail | Product B | Collected | 40 |
+| West | Retail | Product B | Delivered | 20 |
 
-Power BI groups the data by those columns and evaluates the measure for each distinct combination. The visual then creates connections between adjacent groups. For the first row, it creates **East → Online** and **Online → Product A**, each with a value of **80**.
+See the example [raw records](examples/01-order-records.csv) and their [prepared summary](examples/02-sankey-data.csv).
 
-Use one numeric measure in **Values**. Zero, negative, and invalid values are skipped. Repeated connections are summed. Blank stage values omit their adjacent connections.
+## Use your prepared data
 
-## Customize the visual
+1. Add the category columns to **Source->Target Pair(s)** in flow order: **Region**, **Channel**, **Product**, then **Fulfillment**.
+2. Add **Amount** to **Values**, using **Sum**. For event counts, use **Sum** of your prepared count column.
+3. The visual converts the summary into nodes for each stage and links between adjacent stages, using the summarised values to size the flows.
 
-Use the Format pane to adjust node width and spacing, show or hide node and connection labels, change colors and palettes, and display values as percentages.
+Zero, negative, and invalid values are skipped. Blank stage values omit their adjacent connections.
+
+## Customise the visual
+
+Use the Format pane to adjust node width and spacing, show or hide node and connection labels, change colours and palettes, and display values as percentages.
 
 Values otherwise follow the measure's Power BI format, such as currency or decimal places.
 
