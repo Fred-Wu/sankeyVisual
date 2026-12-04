@@ -1347,9 +1347,11 @@ export class Visual implements IVisual {
 
     private persistNodePositions(graph: SankeyGraph<VisualNode, VisualLink>, dragBounds: DragBounds, movedId: string): void {
         const existingPositionMap = this.parseNodePositionMap(this.formattingSettings.persistedState.nodePositionMap.value);
+        const currentPositionMap = this.buildNodePositionMap(graph, dragBounds);
+        const movedKey = persistentNodeKey(movedId);
         const nextPositionMap: NodePositionMap = {
-            ...Object.fromEntries(Object.entries(existingPositionMap).filter(([id]) => graph.nodes.some(node => persistentNodeKey(node.id) === id))),
-            [persistentNodeKey(movedId)]: this.buildNodePositionMap(graph, dragBounds)[persistentNodeKey(movedId)],
+            ...Object.fromEntries(Object.entries(existingPositionMap).filter(([id]) => Object.hasOwn(currentPositionMap, id))),
+            [movedKey]: currentPositionMap[movedKey],
         };
         const currentSerialized = this.serializeNodePositionMap(existingPositionMap);
         const nextSerialized = this.serializeNodePositionMap(nextPositionMap);
